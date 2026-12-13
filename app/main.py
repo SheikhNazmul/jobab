@@ -37,6 +37,11 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
+# httpx logs every request URL at INFO, including query strings. Graph calls
+# now send tokens in a header, but keep this quiet anyway so a token can
+# never end up in the logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 settings = get_settings()
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -104,6 +109,22 @@ async def homepage() -> Response:
     return FileResponse(page) if page.exists() else PlainTextResponse(
         f"{settings.APP_NAME} is running. The homepage has not been built yet."
     )
+
+
+# Public legal pages Meta requires before the app can go Live.
+@app.get("/privacy", include_in_schema=False)
+async def privacy_page() -> Response:
+    return FileResponse(_file("legal", "privacy.html"))
+
+
+@app.get("/terms", include_in_schema=False)
+async def terms_page() -> Response:
+    return FileResponse(_file("legal", "terms.html"))
+
+
+@app.get("/data-deletion", include_in_schema=False)
+async def data_deletion_page() -> Response:
+    return FileResponse(_file("legal", "data-deletion.html"))
 
 
 @app.get("/widget.js", include_in_schema=False)

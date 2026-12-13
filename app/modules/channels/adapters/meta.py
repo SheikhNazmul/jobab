@@ -36,6 +36,11 @@ def _graph(path: str) -> str:
     return f"{settings.META_GRAPH_BASE}/{settings.META_GRAPH_VERSION}/{path}"
 
 
+def _auth(token: str) -> dict[str, str]:
+    """Token in a header, never the URL, so it cannot leak into logs."""
+    return {"Authorization": f"Bearer {token}"}
+
+
 async def send_text(token: str, recipient_id: str, text: str) -> OutboundResult:
     """Sends up to 2000 characters to one person. Longer replies are split."""
     chunks = _split(text, 1900)
@@ -44,7 +49,7 @@ async def send_text(token: str, recipient_id: str, text: str) -> OutboundResult:
         try:
             response = await http_client().post(
                 _graph("me/messages"),
-                params={"access_token": token},
+                headers=_auth(token),
                 json={
                     "recipient": {"id": recipient_id},
                     "messaging_type": "RESPONSE",
@@ -67,7 +72,7 @@ async def send_comment_reply(token: str, comment_id: str, text: str) -> Outbound
     try:
         response = await http_client().post(
             _graph(f"{comment_id}/comments"),
-            params={"access_token": token},
+            headers=_auth(token),
             json={"message": text[:800]},
             timeout=20,
         )
@@ -83,7 +88,7 @@ async def send_private_reply(token: str, comment_id: str, text: str) -> Outbound
     try:
         response = await http_client().post(
             _graph("me/messages"),
-            params={"access_token": token},
+            headers=_auth(token),
             json={"recipient": {"comment_id": comment_id}, "message": {"text": text[:1900]}},
             timeout=20,
         )
@@ -108,12 +113,12 @@ async def subscribe_page(token: str, page_id: str) -> dict[str, Any]:
     result: dict[str, Any] = {"page_id": page_id, "fields": SUBSCRIBED_FIELDS}
     try:
         before = await http_client().get(
-            url, params={"access_token": token}, timeout=20
+            url, headers=_auth(token), timeout=20
         )
         result["before"] = _graph_json(before)
         posted = await http_client().post(
             url,
-            params={"access_token": token, "subscribed_fields": SUBSCRIBED_FIELDS},
+            params={"subscribed_fields": SUBSCRIBED_FIELDS}, headers=_auth(token),
             timeout=20,
         )
         result["subscribe"] = _graph_json(posted)
@@ -121,7 +126,7 @@ async def subscribe_page(token: str, page_id: str) -> dict[str, Any]:
             result["subscribe"].get("success", True)
         )
         after = await http_client().get(
-            url, params={"access_token": token}, timeout=20
+            url, headers=_auth(token), timeout=20
         )
         result["after"] = _graph_json(after)
     except httpx.HTTPError as exc:
@@ -147,7 +152,7 @@ def _graph_json(response: httpx.Response) -> dict[str, Any]:
 async def fetch_profile_name(token: str, user_id: str) -> str:
     try:
         response = await http_client().get(
-            _graph(user_id), params={"fields": "name", "access_token": token}, timeout=15
+            _graph(user_id), params={"fields": "name"}, headers=_auth(token), timeout=15
         )
         if response.status_code < 300:
             return str(response.json().get("name", ""))

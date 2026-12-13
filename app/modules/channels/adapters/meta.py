@@ -94,6 +94,56 @@ async def send_private_reply(token: str, comment_id: str, text: str) -> Outbound
     return OutboundResult(external_id=str(response.json().get("message_id", "")))
 
 
+SUBSCRIBED_FIELDS = "messages,messaging_postbacks,feed"
+
+
+async def subscribe_page(token: str, page_id: str) -> dict[str, Any]:
+    """Subscribes this app to the Page's webhooks using the Page token.
+
+    Meta's dashboard toggles do not always create the subscription; the
+    Graph call is what actually makes Messenger deliver messages. Returns
+    the Graph responses (never the token) so the dashboard can show them.
+    """
+    url = _graph(f"{page_id}/subscribed_apps")
+    result: dict[str, Any] = {"page_id": page_id, "fields": SUBSCRIBED_FIELDS}
+    try:
+        before = await http_client().get(
+            url, params={"access_token": token}, timeout=20
+        )
+        result["before"] = _graph_json(before)
+        posted = await http_client().post(
+            url,
+            params={"access_token": token, "subscribed_fields": SUBSCRIBED_FIELDS},
+            timeout=20,
+        )
+        result["subscribe"] = _graph_json(posted)
+        result["ok"] = posted.status_code < 300 and bool(
+            result["subscribe"].get("success", True)
+        )
+        after = await http_client().get(
+            url, params={"access_token": token}, timeout=20
+        )
+        result["after"] = _graph_json(after)
+    except httpx.HTTPError as exc:
+        log.warning("Page subscribe failed: %s", type(exc).__name__)
+        result["ok"] = False
+        result["error"] = "Could not reach Meta. Try again."
+    if not result.get("ok"):
+        log.warning("Page subscribe rejected for page %s: %s", page_id,
+                    str(result.get("subscribe"))[:200])
+    return result
+
+
+def _graph_json(response: httpx.Response) -> dict[str, Any]:
+    try:
+        data = response.json()
+    except ValueError:
+        data = {"raw": response.text[:300]}
+    if isinstance(data, dict):
+        return {"status": response.status_code, **data}
+    return {"status": response.status_code, "data": data}
+
+
 async def fetch_profile_name(token: str, user_id: str) -> str:
     try:
         response = await http_client().get(

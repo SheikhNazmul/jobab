@@ -2,6 +2,7 @@
 used to answer them. Tokens are encrypted at rest and never leave the server.
 """
 
+import logging
 import uuid
 from typing import Any
 
@@ -14,6 +15,8 @@ from app.modules.channels.models import Channel, ChannelType
 # Channels customers reach from outside. Website chat is created automatically
 # and needs no token.
 META_TYPES = (ChannelType.MESSENGER, ChannelType.INSTAGRAM, ChannelType.WHATSAPP)
+
+log = logging.getLogger("app.channels")
 
 
 async def list_channels(session: AsyncSession, shop_id: uuid.UUID) -> list[Channel]:
@@ -86,7 +89,23 @@ async def connect_meta_channel(
     if config:
         existing.config = {**existing.config, **config}
     await session.flush()
+    if type_ == ChannelType.MESSENGER:
+        # Best-effort: without this Graph subscription Meta never delivers
+        # real Page messages, even when the dashboard toggles look on.
+        result = await subscribe_messenger(existing)
+        if not result.get("ok"):
+            log.warning("Auto Page subscribe failed for %s", external_id)
     return existing
+
+
+async def subscribe_messenger(channel: Channel) -> dict[str, Any]:
+    """(Re)subscribes the app to this Page's webhooks with the stored token."""
+    from app.modules.channels.adapters import meta
+
+    token = channel_token(channel)
+    if not token:
+        return {"ok": False, "error": "This channel has no access token saved."}
+    return await meta.subscribe_page(token, channel.external_id)
 
 
 def rotate_widget_key(channel: Channel) -> None:

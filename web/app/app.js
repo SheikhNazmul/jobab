@@ -558,10 +558,23 @@ VIEWS.channels = function (host) {
           h("td", {}, c.is_active ? h("span", { class: "tag ok" }, "on")
             : h("span", { class: "tag" }, "off")),
           h("td", {}, c.type === "webchat" ? h("span", { class: "muted" }, "always on")
-            : h("button", { class: "btn ghost sm", onclick: function () {
-              if (!confirm("Disconnect " + c.name + "?")) return;
-              api("DELETE", "/channels/" + c.id).then(function () { toast("Removed"); load(); }).catch(fail);
-            } }, "Remove"))));
+            : h("span", {},
+              c.type === "messenger" ? h("button", { class: "btn sm", style: "margin-right:6px",
+                onclick: function (e) {
+                  e.target.disabled = true; e.target.textContent = "Fixing…";
+                  api("POST", "/channels/" + c.id + "/meta-subscribe").then(function (r) {
+                    e.target.disabled = false; e.target.textContent = "Fix Messenger connection";
+                    toast(r.ok ? "Messenger connected — Page subscribed ✓"
+                      : "Meta said: " + JSON.stringify(r.subscribe || r.error || r).slice(0, 180));
+                  }).catch(function (err) {
+                    e.target.disabled = false; e.target.textContent = "Fix Messenger connection";
+                    fail(err);
+                  });
+                } }, "Fix Messenger connection") : null,
+              h("button", { class: "btn ghost sm", onclick: function () {
+                if (!confirm("Disconnect " + c.name + "?")) return;
+                api("DELETE", "/channels/" + c.id).then(function () { toast("Removed"); load(); }).catch(fail);
+              } }, "Remove")))));
       });
       t.appendChild(tb); host2.appendChild(t);
     }).catch(fail);

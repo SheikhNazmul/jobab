@@ -64,6 +64,26 @@ async def connect_meta(
     return channels.channel_public(channel)
 
 
+@router.post("/{channel_id}/meta-subscribe")
+async def meta_subscribe(
+    channel_id: uuid.UUID, request: Request, auth: ManagerDep, session: SessionDep
+):
+    """Fix Messenger delivery: subscribe the app to the Page via Graph API
+    using the stored Page token (the token never leaves the server)."""
+    channel = await channels.get_channel(session, auth.shop.id, channel_id)
+    if channel is None:
+        raise NotFound("Channel not found.")
+    if channel.type != ChannelType.MESSENGER:
+        raise AppError("Only Facebook Messenger channels subscribe to a Page.",
+                       code="not_messenger")
+    result = await channels.subscribe_messenger(channel)
+    await audit(session, "channel.meta_subscribe", shop_id=auth.shop.id,
+                user_id=auth.user.id, target=channel.type.value,
+                detail={"external_id": channel.external_id, "ok": result.get("ok")},
+                ip=client_ip(request))
+    return result
+
+
 @router.patch("/{channel_id}")
 async def patch(channel_id: uuid.UUID, body: ChannelPatch, auth: ManagerDep, session: SessionDep):
     channel = await channels.get_channel(session, auth.shop.id, channel_id)
@@ -80,6 +100,8 @@ async def patch(channel_id: uuid.UUID, body: ChannelPatch, auth: ManagerDep, ses
             raise AppError("Website chat has no access token.", code="no_token")
         channel.token_encrypted = encrypt_secret(body.token)
     await session.flush()
+    if body.token and channel.type == ChannelType.MESSENGER:
+        await channels.subscribe_messenger(channel)  # best-effort
     return channels.channel_public(channel)
 
 

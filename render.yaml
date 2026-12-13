@@ -49,6 +49,8 @@ services:
         sync: false
       - key: LLM_MODEL
         value: muse-ember-1.1
+      - key: META_APP_ID
+        sync: false
       - key: META_APP_SECRET
         sync: false
       - key: META_VERIFY_TOKEN

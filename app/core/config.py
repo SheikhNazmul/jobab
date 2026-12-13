@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     STT_MODEL: str = ""
 
     # --- Meta (Messenger, Instagram, WhatsApp) -----------------------------------
+    # Public app id for the "Connect Facebook Page" login flow; the secret
+    # below never leaves the server.
+    META_APP_ID: str = ""
     META_APP_SECRET: SecretStr = SecretStr("")
     META_VERIFY_TOKEN: SecretStr = SecretStr("")
     META_GRAPH_VERSION: str = "v26.0"

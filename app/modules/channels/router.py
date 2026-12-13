@@ -1,19 +1,26 @@
 """Connecting and managing the shop's channels."""
 
+import logging
 import uuid
 from typing import Literal
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
 from app.core.errors import AppError, NotFound
 from app.core.utils import client_ip
 from app.db.session import SessionDep
+from app.modules.channels import facebook_oauth
 from app.modules.channels import service as channels
 from app.modules.channels.models import ChannelType
+from app.modules.shops.models import Role
 from app.modules.shops.service import audit
-from app.modules.users.deps import AuthDep, ManagerDep
+from app.modules.users.deps import AuthDep, ManagerDep, load_auth
+
+log = logging.getLogger("app.channels")
 
 settings = get_settings()
 router = APIRouter(prefix="/api/channels", tags=["channels"])
@@ -61,6 +68,85 @@ async def connect_meta(
     )
     await audit(session, "channel.connected", shop_id=auth.shop.id, user_id=auth.user.id,
                 target=body.type, detail={"external_id": body.external_id}, ip=client_ip(request))
+    return channels.channel_public(channel)
+
+
+# --- Connect Facebook Page (OAuth) --------------------------------------------
+
+
+class FacebookConfirmIn(BaseModel):
+    pending_id: str = Field(min_length=1, max_length=200)
+    page_id: str = Field(min_length=1, max_length=160)
+
+
+def _dashboard_redirect(**params: str) -> RedirectResponse:
+    return RedirectResponse(f"/app?{urlencode(params)}", status_code=302)
+
+
+@router.get("/facebook/start")
+async def facebook_start(auth: ManagerDep):
+    """Start URL for Facebook Login; the dashboard sends the owner there."""
+    return {"url": facebook_oauth.start_url(auth.shop.id, auth.user.id)}
+
+
+@router.get("/facebook/callback")
+async def facebook_callback(request: Request, session: SessionDep,
+                            code: str = "", state: str = "", error: str = ""):
+    """Meta sends the owner back here. Every failure lands on the dashboard
+    Channels view with a message, never a bare error page."""
+    if error or not code:
+        return _dashboard_redirect(fb_error="Facebook login was cancelled. Try again.")
+    body = facebook_oauth.read_state(state)
+    if body is None:
+        return _dashboard_redirect(
+            fb_error="That Facebook login link expired. Please connect again.")
+    try:
+        auth = await load_auth(session, request)
+    except AppError:
+        return _dashboard_redirect(fb_error="Please sign in, then connect your Page.")
+    if (str(auth.shop.id) != body["shop"] or str(auth.user.id) != body["user"]
+            or auth.role not in (Role.OWNER, Role.MANAGER)):
+        return _dashboard_redirect(
+            fb_error="That Facebook login does not match this shop. Please connect again.")
+    if not facebook_oauth.configured():
+        return _dashboard_redirect(
+            fb_error="Facebook connect is not set up on this server yet.")
+    try:
+        pages = await facebook_oauth.fetch_pages(code)
+    except AppError as exc:
+        return _dashboard_redirect(fb_error=exc.message)
+    if not pages:
+        return _dashboard_redirect(
+            fb_error="No Facebook Pages found on that account. "
+                     "You need admin access to a Page to connect it.")
+    pending_id = facebook_oauth.store_pending(auth.shop.id, auth.user.id, pages)
+    return _dashboard_redirect(fb_pending=pending_id)
+
+
+@router.get("/facebook/pending")
+async def facebook_pending(pending_id: str, auth: ManagerDep):
+    pages = facebook_oauth.pending_pages(pending_id, auth.shop.id, auth.user.id)
+    if pages is None:
+        raise NotFound("That Page selection expired. Please connect again.")
+    return {"pages": pages}
+
+
+@router.post("/facebook/confirm", status_code=201)
+async def facebook_confirm(body: FacebookConfirmIn, request: Request,
+                           auth: ManagerDep, session: SessionDep):
+    page = facebook_oauth.take_page(body.pending_id, auth.shop.id, auth.user.id,
+                                    body.page_id)
+    if page is None:
+        raise NotFound("That Page selection expired. Please connect again.")
+    # connect_meta_channel subscribes the app to the Page best-effort.
+    channel = await channels.connect_meta_channel(
+        session, auth.shop.id, type_=ChannelType.MESSENGER,
+        external_id=page["id"], name=page["name"], token=page["token"],
+    )
+    await audit(session, "channel.connected", shop_id=auth.shop.id, user_id=auth.user.id,
+                target="messenger",
+                detail={"external_id": page["id"], "via": "facebook_login"},
+                ip=client_ip(request))
     return channels.channel_public(channel)
 
 

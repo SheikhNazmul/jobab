@@ -124,7 +124,9 @@ function renderShell() {
   clear(app).appendChild(shell);
   updateCredits();
   connectStream();
-  go("overview");
+  // Returning from Facebook Login lands on Channels with the Page picker.
+  var fb = new URLSearchParams(location.search);
+  go(fb.has("fb_pending") || fb.has("fb_error") ? "channels" : "overview");
 }
 function updateCredits() {
   var s = state.me.shop;
@@ -534,6 +536,21 @@ function statusSelect(opts, current, onchange) {
 
 // ---- channels --------------------------------------------------------------
 VIEWS.channels = function (host) {
+  var fbCard = h("div", { class: "card" }, h("h3", {}, "Facebook Page"),
+    h("div", { class: "body" },
+      h("p", { class: "muted" }, "Connect your Page in one click — log in with " +
+        "Facebook, pick your Page, and Jobab starts answering its Messenger."),
+      h("button", { class: "btn", style: "font-size:16px;padding:12px 22px",
+        onclick: function (e) {
+          e.target.disabled = true; e.target.textContent = "Opening Facebook…";
+          api("GET", "/channels/facebook/start").then(function (r) {
+            location.href = r.url;
+          }).catch(function (err) {
+            e.target.disabled = false; e.target.textContent = "Connect Facebook Page";
+            fail(err);
+          });
+        } }, "Connect Facebook Page")));
+  host.appendChild(fbCard);
   var card = h("div", { class: "card" }, h("h3", {}, "Your channels"),
     h("div", { class: "body", id: "chlist" }));
   host.appendChild(card);
@@ -605,7 +622,34 @@ VIEWS.channels = function (host) {
       field("Access token", f.token = h("input", { required: true })),
       h("button", { class: "btn", type: "submit" }, "Connect"));
   }
+  function facebookReturn() {
+    var q = new URLSearchParams(location.search);
+    if (!q.has("fb_pending") && !q.has("fb_error")) return;
+    history.replaceState(null, "", location.pathname);
+    if (q.has("fb_error")) { toast(q.get("fb_error"), true); return; }
+    var pendingId = q.get("fb_pending");
+    api("GET", "/channels/facebook/pending?pending_id=" +
+        encodeURIComponent(pendingId)).then(function (r) {
+      var body = h("div", { class: "body" },
+        h("p", { class: "muted" }, "Which Page should Jobab answer for?"));
+      r.pages.forEach(function (p) {
+        body.appendChild(h("button", { class: "btn block", style: "margin:6px 0",
+          onclick: function (e) {
+            e.target.disabled = true; e.target.textContent = "Connecting…";
+            api("POST", "/channels/facebook/confirm",
+              { pending_id: pendingId, page_id: p.id }).then(function () {
+              document.querySelector(".modal-bg").remove();
+              toast("Facebook Page connected ✓"); load();
+            }).catch(function (err) {
+              e.target.disabled = false; e.target.textContent = p.name; fail(err);
+            });
+          } }, p.name));
+      });
+      modal("Choose your Facebook Page", body, null);
+    }).catch(fail);
+  }
   load();
+  facebookReturn();
 };
 
 // ---- settings --------------------------------------------------------------

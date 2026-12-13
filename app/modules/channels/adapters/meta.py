@@ -83,6 +83,21 @@ async def send_comment_reply(token: str, comment_id: str, text: str) -> Outbound
     return OutboundResult(external_id=str(response.json().get("id", "")))
 
 
+async def send_ig_comment_reply(token: str, comment_id: str, text: str) -> OutboundResult:
+    """Instagram comment reply: POST /{comment_id}/replies (needs
+    instagram_manage_comments). Token in header, never logged."""
+    try:
+        response = await http_client().post(
+            _graph(f"{comment_id}/replies"), headers=_auth(token),
+            json={"message": text[:800]}, timeout=20)
+    except httpx.HTTPError:
+        return OutboundResult(ok=False, error="network")
+    if response.status_code >= 300:
+        log.warning("IG comment reply rejected: HTTP %s", response.status_code)
+        return OutboundResult(ok=False, error=f"http_{response.status_code}")
+    return OutboundResult(external_id=str(response.json().get("id", "")))
+
+
 async def send_private_reply(token: str, comment_id: str, text: str) -> OutboundResult:
     """A one-time private message to someone who commented on a post."""
     try:
@@ -212,7 +227,7 @@ def parse_comments(body: dict[str, Any]) -> list[InboundComment]:
             if value.get("item") not in ("comment", None) or value.get("verb") not in ("add", None):
                 continue
             comment_id = str(value.get("comment_id") or value.get("id") or "")
-            text = str(value.get("message", ""))
+            text = str(value.get("message") or value.get("text") or "")
             if not comment_id or not text:
                 continue
             author = value.get("from", {}) or {}
@@ -220,9 +235,9 @@ def parse_comments(body: dict[str, Any]) -> list[InboundComment]:
                 InboundComment(
                     channel_external_id=page_id,
                     comment_id=comment_id,
-                    post_id=str(value.get("post_id", "")),
+                    post_id=str(value.get("post_id") or (value.get("media") or {}).get("id", "")),
                     author_id=str(author.get("id", "")),
-                    author_name=str(author.get("name", "")),
+                    author_name=str(author.get("name") or author.get("username", "")),
                     text=text,
                     raw=value,
                 )

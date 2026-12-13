@@ -99,7 +99,7 @@ var NAV = [
 function renderShell() {
   var nav = h("nav");
   var items = NAV.slice();
-  if (state.me.is_admin) items.push(["admin", "Admin"]);
+  if (state.me.is_admin) items.push(["admin", "Platform Admin"]);
   items.forEach(function (it) {
     var btn = h("button", { "data-view": it[0],
       onclick: function () { go(it[0]); } }, it[1]);
@@ -137,11 +137,12 @@ function updateCredits() {
 function logout() { api("POST", "/auth/logout").then(function () { location.reload(); }); }
 
 function go(view) {
+  if (view === "admin" && !(state.me && state.me.is_admin)) view = "overview";
   state.view = view;
   document.querySelectorAll(".side nav button").forEach(function (b) {
     b.classList.toggle("active", b.getAttribute("data-view") === view);
   });
-  var title = (NAV.concat([["admin", "Admin"]]).find(function (n) { return n[0] === view; }) || [])[1];
+  var title = (NAV.concat([["admin", "Platform Admin"]]).find(function (n) { return n[0] === view; }) || [])[1];
   document.getElementById("view-title").textContent = title || "";
   var host = document.getElementById("view");
   host.className = "view" + (view === "inbox" ? " view-inbox" : "");
@@ -247,10 +248,12 @@ VIEWS.inbox = function (host) {
   var threadEl = h("div", { class: "thread" },
     emptyState("Pick a conversation", "Choose a customer from the list to read and reply here."));
   var filterBar = h("div", { class: "inbox-filters" });
-  [["all", "All"], ["needs_human", "Needs me"], ["unread", "Unread"], ["open", "Open"]]
+  [["all", "All"], ["unreplied", "Unreplied"], ["orders", "Orders"],
+   ["tickets", "Tickets"], ["needs_human", "Needs me"], ["unread", "Unread"]]
     .forEach(function (f) {
       filterBar.appendChild(h("button", { class: "filter-chip", "data-f": f[0],
-        onclick: function () { inbox.filter = f[0]; loadConvos(); } }, f[1]));
+        onclick: function () { inbox.filter = f[0]; loadConvos(); } },
+        f[1], h("span", { class: "chip-count", "data-count": f[0] })));
     });
   var leftCol = h("div", { class: "inbox-left" }, filterBar, listEl);
   host.appendChild(h("div", { class: "inbox" }, leftCol, threadEl));
@@ -259,7 +262,11 @@ VIEWS.inbox = function (host) {
     filterBar.querySelectorAll("button").forEach(function (b) {
       b.classList.toggle("active", b.getAttribute("data-f") === inbox.filter); });
     api("GET", "/conversations?filter=" + inbox.filter + "&limit=60").then(function (r) {
-      inbox.convos = r.items; renderList();
+      inbox.convos = r.items;
+      if (r.counts) filterBar.querySelectorAll("[data-count]").forEach(function (el) {
+        var n = r.counts[el.getAttribute("data-count")];
+        el.textContent = n ? " " + n : ""; });
+      renderList();
     }).catch(fail);
   }
   function renderList() {
@@ -596,10 +603,22 @@ VIEWS.channels = function (host) {
       t.appendChild(tb); host2.appendChild(t);
     }).catch(fail);
     api("GET", "/channels/widget-code").then(function (r) {
+      var secretBox = h("textarea", { rows: 2, readonly: true,
+        style: "width:100%;font-family:monospace", placeholder:
+        "WordPress plugin secret appears here once — copy it into the plugin" });
       clear(document.getElementById("embed")).appendChild(
         h("div", {}, h("p", { class: "muted" }, "Paste this before </body> on your website:"),
           h("textarea", { rows: 2, readonly: true, style: "width:100%;font-family:monospace" },
-            r.snippet)));
+            r.snippet),
+          h("p", { class: "muted" }, "WordPress/WooCommerce plugin: widget key " + r.key),
+          secretBox,
+          h("button", { class: "btn ghost sm", onclick: function (e) {
+            e.target.disabled = true;
+            api("POST", "/plugin/secret", {}).then(function (s) {
+              secretBox.value = s.plugin_secret;
+              toast("Plugin secret তৈরি — এখনই copy করুন, আর দেখা যাবে না");
+            }).catch(fail).finally(function () { e.target.disabled = false; });
+          } }, "Generate plugin secret")));
     }).catch(function () {});
   }
   function metaForm() {
@@ -703,10 +722,17 @@ VIEWS.settings = function (host) {
         field("Return policy", f.returns = h("textarea", { rows: 2 }, s.policies.returns)))),
       section("Comment auto-reply (Facebook & Instagram)", h("div", {},
         field("", f.cAuto = checkbox("Publicly reply to comments on posts", s.comments.auto_reply)),
+        field("", f.cAi = checkbox("AI writes the comment reply from your catalogue",
+          s.comments.ai_reply)),
         field("", f.cPriv = checkbox("Also send a private message to the commenter",
           s.comments.private_reply)),
         field("Public reply text", f.cPub = h("input", { value: s.comments.public_text })),
         field("Private message text", f.cMsg = h("input", { value: s.comments.private_text })))),
+      section("Follow-up (asked but did not order)", h("div", {},
+        field("", f.fuOn = checkbox("Send one follow-up message", s.followup.enabled)),
+        field("After how many hours (within 24h window)", f.fuHours = h("input",
+          { type: "number", min: 1, max: 23, value: s.followup.hours })),
+        field("Follow-up text", f.fuText = h("input", { value: s.followup.text })))),
       h("button", { class: "btn", type: "submit", style: "margin-top:4px" }, "Save settings"));
     host.appendChild(form);
 
@@ -729,8 +755,12 @@ VIEWS.settings = function (host) {
           free_over: f.freeOver.value ? parseFloat(f.freeOver.value) : null }),
         payment: Object.assign({}, s.payment, { methods: f.pay.value }),
         policies: Object.assign({}, s.policies, { returns: f.returns.value }),
-        comments: { auto_reply: f.cAuto.checked, private_reply: f.cPriv.checked,
+        comments: { auto_reply: f.cAuto.checked, ai_reply: f.cAi.checked,
+          private_reply: f.cPriv.checked,
           public_text: f.cPub.value, private_text: f.cMsg.value },
+        followup: { enabled: f.fuOn.checked,
+          hours: Math.min(23, Math.max(1, parseInt(f.fuHours.value || 20, 10))),
+          text: f.fuText.value },
         orders: s.orders,
       };
       Promise.all([
@@ -798,17 +828,19 @@ VIEWS.admin = function (host) {
     });
     host.appendChild(tiles);
   }).catch(fail);
-  var card = h("div", { class: "card" }, h("h3", {}, "All shops"), h("div", { class: "body", id: "shops" }));
+  var card = h("div", { class: "card" }, h("h3", {}, "Platform Admin — all client shops"), h("div", { class: "body", id: "shops" }));
   host.appendChild(card);
   api("GET", "/admin/shops").then(function (r) {
     var host2 = clear(document.getElementById("shops"));
     var t = h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Shop"), h("th", {}, "Owner"),
-      h("th", {}, "Plan"), h("th", {}, "Credits"), h("th", {}, ""))));
+      h("th", {}, "Plan"), h("th", {}, "Credits"), h("th", {}, "Status"),
+      h("th", {}, ""))));
     var tb = h("tbody");
     r.shops.forEach(function (s) {
       tb.appendChild(h("tr", {}, h("td", {}, s.name), h("td", {}, s.owner_email),
         h("td", {}, s.plan),
         h("td", {}, s.credits_left + " / " + s.credits_total),
+        h("td", {}, s.is_active ? "active" : "inactive"),
         h("td", {}, h("button", { class: "btn ghost sm", onclick: function () {
           var amt = prompt("Add how many credits?", "1000");
           if (!amt) return;

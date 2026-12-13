@@ -112,3 +112,21 @@ async def set_plan(
     await audit(session, "admin.plan_changed", shop_id=shop.id, user_id=auth.user.id,
                 detail={"plan": body.plan}, ip=client_ip(request))
     return {"ok": True, "plan": shop.plan, "period_ends_at": shop.period_ends_at}
+
+
+class ActiveIn(BaseModel):
+    is_active: bool
+
+
+@router.post("/shops/{shop_id}/active")
+async def set_active(
+    shop_id: uuid.UUID, body: ActiveIn, request: Request, auth: AdminDep,
+    session: SessionDep,
+):
+    """Platform admin only (AdminDep): activate/deactivate a client shop."""
+    shop = await _shop(session, shop_id)
+    shop.is_active = body.is_active
+    await audit(session, "admin.shop_active_changed", shop_id=shop.id,
+                user_id=auth.user.id, detail={"is_active": body.is_active},
+                ip=client_ip(request))
+    return {"ok": True, "is_active": shop.is_active}

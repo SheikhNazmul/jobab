@@ -22,6 +22,7 @@ from app.core.tasks import cancel_all, drain
 from app.modules.admin.router import router as admin_router
 from app.modules.analytics.router import router as analytics_router
 from app.modules.catalog.router import router as catalog_router
+from app.modules.channels.plugin import router as plugin_router
 from app.modules.channels.router import router as channels_router
 from app.modules.channels.widget import router as widget_router
 from app.modules.crm.router import router as crm_router
@@ -80,7 +81,7 @@ install_error_handlers(app)
 for router in (
     users_router, shops_router, channels_router, catalog_router, inbox_router,
     orders_router, crm_router, analytics_router, admin_router, public_router,
-    widget_router, webhooks_router,
+    widget_router, webhooks_router, plugin_router,
 ):
     app.include_router(router)
 

@@ -62,7 +62,8 @@ async def _load(session: SessionDep, auth: AuthContext, convo_id: uuid.UUID):
 async def list_conversations(
     auth: AuthDep,
     session: SessionDep,
-    filter: Literal["all", "open", "closed", "needs_human", "unread"] = "all",
+    filter: Literal["all", "open", "closed", "needs_human", "unread",
+                    "unreplied", "orders", "tickets"] = "all",
     q: str = Query(default="", max_length=120),
     limit: int = Query(default=40, ge=1, le=100),
 ):
@@ -72,21 +73,18 @@ async def list_conversations(
         .join(channels.Channel, channels.Channel.id == Conversation.channel_id)
         .where(Conversation.shop_id == auth.shop.id)
     )
-    if filter == "open":
-        stmt = stmt.where(Conversation.status == ConversationStatus.OPEN)
-    elif filter == "closed":
-        stmt = stmt.where(Conversation.status == ConversationStatus.CLOSED)
-    elif filter == "needs_human":
-        stmt = stmt.where(Conversation.needs_human.is_(True))
-    elif filter == "unread":
-        stmt = stmt.where(Conversation.unread > 0)
+    cond = inbox.filter_condition(filter)
+    if cond is not None:
+        stmt = stmt.where(cond)
     if q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(Contact.name.ilike(like) | Contact.phone.ilike(like)
                           | Conversation.last_preview.ilike(like))
     stmt = stmt.order_by(Conversation.last_message_at.desc()).limit(limit)
     rows = await session.execute(stmt)
-    return {"items": [inbox.conversation_dict(c, ct, ch) for c, ct, ch in rows]}
+    counts = (await session.execute(inbox.counts_statement(auth.shop.id))).one()
+    return {"items": [inbox.conversation_dict(c, ct, ch) for c, ct, ch in rows],
+            "counts": {name: getattr(counts, name) for name in inbox.INBOX_FILTERS}}
 
 
 @router.get("/conversations/{convo_id}")

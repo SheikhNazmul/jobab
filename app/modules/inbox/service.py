@@ -10,13 +10,14 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import bus
 from app.core.utils import utcnow
 from app.modules.channels.models import Channel
+from app.modules.crm.models import Complaint, ComplaintStatus
 from app.modules.inbox.models import (
     Contact,
     Conversation,
@@ -25,6 +26,7 @@ from app.modules.inbox.models import (
     Message,
     Sender,
 )
+from app.modules.orders.models import Order
 
 
 async def get_or_create_contact(
@@ -213,3 +215,68 @@ def notify_shop(shop_id: uuid.UUID, name: str, data: dict[str, Any]) -> None:
 
 def notify_conversation(convo_id: uuid.UUID, name: str, data: dict[str, Any]) -> None:
     bus.publish(f"conversation:{convo_id}", name, data)
+
+
+# ---- smart inbox tabs (LazyChat-style) -------------------------------------
+INBOX_FILTERS = ("all", "open", "closed", "needs_human", "unread",
+                 "unreplied", "orders", "tickets")
+
+
+def _last_seq(direction: Direction):
+    return (select(func.coalesce(func.max(Message.seq), 0))
+            .where(Message.conversation_id == Conversation.id,
+                   Message.direction == direction)
+            .correlate(Conversation).scalar_subquery())
+
+
+def filter_condition(name: str):
+    """WHERE condition for one inbox tab, or None for 'all'."""
+    if name == "all":
+        return None
+    if name == "open":
+        return Conversation.status == ConversationStatus.OPEN
+    if name == "closed":
+        return Conversation.status == ConversationStatus.CLOSED
+    if name == "needs_human":
+        return Conversation.needs_human.is_(True)
+    if name == "unread":
+        return Conversation.unread > 0
+    if name == "unreplied":
+        # Open chat where the customer spoke last (or a person is needed):
+        # newest inbound seq is after newest outbound seq.
+        return (Conversation.status == ConversationStatus.OPEN) & or_(
+            Conversation.needs_human.is_(True),
+            _last_seq(Direction.IN) > _last_seq(Direction.OUT),
+        )
+    if name == "orders":
+        return select(Order.id).where(
+            Order.shop_id == Conversation.shop_id,
+            or_(Order.conversation_id == Conversation.id,
+                Order.contact_id == Conversation.contact_id),
+        ).correlate(Conversation).exists()
+    if name == "tickets":
+        open_complaint = select(Complaint.id).where(
+            Complaint.shop_id == Conversation.shop_id,
+            Complaint.status == ComplaintStatus.OPEN,
+            or_(Complaint.conversation_id == Conversation.id,
+                Complaint.contact_id == Conversation.contact_id),
+        ).correlate(Conversation).exists()
+        return or_(
+            open_complaint,
+            Conversation.labels.contains(["complaint"]),
+            Conversation.labels.contains(["ticket"]),
+            Conversation.needs_human_reason.ilike("%complaint%"),
+        )
+    raise ValueError(f"unknown inbox filter: {name}")
+
+
+def counts_statement(shop_id: uuid.UUID):
+    """One row with a count per tab, for the filter-chip badges."""
+    cols = []
+    for name in INBOX_FILTERS:
+        cond = filter_condition(name)
+        q = select(func.count(Conversation.id)).where(Conversation.shop_id == shop_id)
+        if cond is not None:
+            q = q.where(cond)
+        cols.append(q.scalar_subquery().label(name))
+    return select(*cols)

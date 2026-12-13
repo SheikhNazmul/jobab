@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.utils import utcnow
-from app.modules.agent import llm
+from app.modules.agent import guard, llm
 from app.modules.agent.prompt import MAX_HISTORY_MESSAGES, build_system_prompt, handoff_message
 from app.modules.agent.tools import AgentOutcome, ToolContext, run_tool, tool_schemas
 from app.modules.channels.models import Channel
@@ -61,6 +61,18 @@ async def generate_reply(
         return ReplyResult(skipped="ai_off")
     if not settings.llm_configured:
         return ReplyResult(skipped="not_configured")
+    latest = await session.scalar(
+        select(Message.text).where(Message.conversation_id == conversation.id,
+                                   Message.direction == Direction.IN)
+        .order_by(Message.seq.desc()).limit(1))
+    hit = guard.classify(latest or "")
+    if hit is not None:
+        reply = await inbox.add_message(
+            session, conversation, direction=Direction.OUT, sender=Sender.AI,
+            text=hit.reply, meta={"guard": hit.category})
+        await _handoff(session, conversation, hit.reason)
+        return ReplyResult(reply=reply, outcome=AgentOutcome(
+            handoff=True, handoff_reason=hit.reason), skipped=f"guard:{hit.category}")
     if await _hit_reply_cap(session, conversation, settings_model.ai.max_replies_per_hour):
         log.info("Reply cap hit on conversation %s", conversation.id)
         return ReplyResult(skipped="rate_capped")

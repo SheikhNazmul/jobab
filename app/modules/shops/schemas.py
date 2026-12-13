@@ -93,7 +93,10 @@ class PolicySettings(BaseModel):
 
 
 class CommentSettings(BaseModel):
-    auto_reply: bool = False
+    # Public comment auto-reply (FB feed + IG comments). On by default.
+    auto_reply: bool = True
+    # AI writes the reply from the catalogue; off = the fixed public_text.
+    ai_reply: bool = True
     private_reply: bool = True
     public_text: str = Field(
         default="Thank you for your comment! Please check your inbox 🙏", max_length=600
@@ -101,6 +104,17 @@ class CommentSettings(BaseModel):
     private_text: str = Field(
         default="Hi! Thanks for your interest. How can we help you today?", max_length=900
     )
+
+
+class FollowupSettings(BaseModel):
+    # One gentle nudge to a customer who asked but did not order. Sent only
+    # inside Meta's 24-hour messaging window, so hours must stay under 24.
+    enabled: bool = True
+    hours: int = Field(default=20, ge=1, le=23)
+    text: str = Field(
+        default="আসসালামু আলাইকুম! আপনি কি অর্ডারটি করতে চান? "
+                "কোনো প্রশ্ন থাকলে জানাবেন, আমরা সাহায্য করব। 🙏",
+        max_length=900)
 
 
 class OrderSettings(BaseModel):
@@ -116,6 +130,7 @@ class ShopSettings(BaseModel):
     payment: PaymentSettings = Field(default_factory=PaymentSettings)
     policies: PolicySettings = Field(default_factory=PolicySettings)
     comments: CommentSettings = Field(default_factory=CommentSettings)
+    followup: FollowupSettings = Field(default_factory=FollowupSettings)
     orders: OrderSettings = Field(default_factory=OrderSettings)
 
 

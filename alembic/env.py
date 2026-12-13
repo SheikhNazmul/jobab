@@ -54,6 +54,10 @@ def do_run_migrations(connection: Connection) -> None:
     schema = get_settings().DB_SCHEMA
     # The Docker database creates the schema in scripts/init-db.sql. Creating
     # it here too makes migrations work on any other Postgres as well.
+    # pgvector powers the optional meaning-based product search; managed
+    # Postgres (e.g. Render) needs the extension created before the first
+    # migration builds the embedding column.
+    connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     connection.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema}"'))
     connection.execute(text(f'SET search_path TO "{schema}", public'))
     connection.commit()

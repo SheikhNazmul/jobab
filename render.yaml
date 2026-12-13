@@ -1,0 +1,66 @@
+# Jobab on Render (free tier): one Docker web service + one Postgres.
+# Apply via Render Dashboard -> New -> Blueprint -> SheikhNazmul/jobab.
+# Note: Render's free Postgres expires after 30 days; upgrade or move the
+# database before then. The free web service sleeps when idle.
+services:
+  - type: web
+    name: jobab
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    healthCheckPath: /healthz
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: PUBLIC_BASE_URL
+        value: https://jobab.onrender.com
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ALLOW_SIGNUP
+        value: "true"
+      - key: ADMIN_EMAIL
+        value: sheikhnazmulislamnir@gmail.com
+      - key: DB_SCHEMA
+        value: sales_agent
+      - key: DB_HOST
+        fromDatabase:
+          name: jobab-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: jobab-db
+          property: port
+      - key: DB_USER
+        fromDatabase:
+          name: jobab-db
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: jobab-db
+          property: password
+      - key: DB_NAME
+        fromDatabase:
+          name: jobab-db
+          property: database
+      # Fill these in the Render dashboard when ready (AI replies stay off
+      # until all three LLM values are set).
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: META_APP_SECRET
+        sync: false
+      - key: META_VERIFY_TOKEN
+        generateValue: true
+
+databases:
+  - name: jobab-db
+    plan: free
+    region: singapore
+    databaseName: sales_agent
+    user: jobab

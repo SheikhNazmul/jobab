@@ -73,13 +73,14 @@
     border-radius: 20px; font-size: 11px; padding: 1px 7px; }
   .side .who { border-top: 1px solid rgba(255,255,255,.1); padding: 12px 8px 4px; font-size: 12px; }
   .side .who b { color: #fff; display: block; }
-  .main { overflow-y: auto; }
-  .topbar { display: flex; align-items: center; gap: 12px; padding: 16px 26px; position: sticky;
+  .main { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+  .topbar { flex: none; display: flex; align-items: center; gap: 12px; padding: 16px 26px; position: sticky;
     top: 0; background: var(--bg); border-bottom: 1px solid var(--line); z-index: 5; }
   .topbar h2 { margin: 0; font-size: 21px; font-weight: 700; flex: 1; }
   .credits { font-size: 12.5px; color: var(--muted); }
   .credits b { color: var(--ink); }
-  .view { padding: 26px; }
+  .view { flex: 1; min-height: 0; overflow-y: auto; padding: 26px; }
+  .view.view-inbox { padding: 0; overflow: hidden; }
 
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 16px; }
   .tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
@@ -115,17 +116,19 @@
 
   /* Inbox */
   .inbox { display: grid; grid-template-columns: minmax(380px, 420px) 1fr;
-    height: calc(100vh - 64px); background: var(--bg); }
-  .inbox-left { display: flex; flex-direction: column; overflow: hidden;
+    height: 100%; min-height: 0; background: var(--bg); }
+  .inbox-left { display: flex; flex-direction: column; overflow: hidden; min-height: 0;
     background: var(--panel); border-right: 1px solid var(--line); }
-  .inbox-filters { display: flex; gap: 8px; flex-wrap: wrap; padding: 16px 18px;
+  .inbox-filters { position: sticky; top: 0; z-index: 2; flex: none; display: flex; gap: 8px; flex-wrap: wrap; padding: 16px 18px;
     border-bottom: 1px solid var(--line); background: var(--panel); }
   .filter-chip { border: 1px solid var(--line); background: #fff; color: var(--muted);
     border-radius: 999px; padding: 8px 16px; font-size: 14px; font-weight: 600;
     transition: background .15s, color .15s, border-color .15s; }
   .filter-chip:hover { border-color: var(--brand); color: var(--brand); }
   .filter-chip.active { background: var(--brand); border-color: var(--brand); color: #fff; }
-  .convos { flex: 1; overflow-y: auto; background: var(--panel); }
+  .convos { flex: 1; min-height: 0; overflow-y: auto; background: var(--panel);
+    display: flex; flex-direction: column; }
+  .convos .convo { flex: none; }
   .convo { display: flex; gap: 14px; align-items: flex-start; padding: 17px 18px;
     border-bottom: 1px solid var(--line); cursor: pointer; position: relative;
     transition: background .15s; }
@@ -150,7 +153,7 @@
     font-size: 12px; font-weight: 700; min-width: 23px; height: 23px; padding: 0 7px;
     display: inline-grid; place-items: center;
     box-shadow: 0 2px 6px rgba(12,107,77,.35); }
-  .thread { display: flex; flex-direction: column; height: 100%; min-height: 0;
+  .thread { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden;
     background: linear-gradient(180deg, #f7f9fa, var(--bg)); }
   .thread-head { padding: 15px 22px; border-bottom: 1px solid var(--line);
     background: var(--panel); display: flex; align-items: center; gap: 13px;
@@ -176,7 +179,7 @@
   .thread-form input:focus { border-color: var(--brand); background: #fff;
     box-shadow: 0 0 0 3px rgba(12,107,77,.12); }
   .thread-form .btn { border-radius: 999px; padding: 13px 26px; font-size: 15px; }
-  .empty-state { flex: 1; min-height: 220px; display: flex; flex-direction: column;
+  .empty-state { flex: 1; height: 100%; min-height: 220px; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 8px; text-align: center;
     padding: 44px 28px; color: var(--muted); }
   .empty-state .empty-icon { width: 76px; height: 76px; border-radius: 50%;
@@ -224,6 +227,6 @@
 </head>
 <body>
   <div id="app"><div class="auth"><p class="muted">Loading…</p></div></div>
-  <script src="/app/app.js"></script>
+  <script src="/app/app.js?v=3"></script>
 </body>
 </html>

@@ -142,6 +142,8 @@ function go(view) {
   var title = (NAV.concat([["admin", "Admin"]]).find(function (n) { return n[0] === view; }) || [])[1];
   document.getElementById("view-title").textContent = title || "";
   var host = document.getElementById("view");
+  host.className = "view" + (view === "inbox" ? " view-inbox" : "");
+  host.style.padding = "";
   clear(host);
   (VIEWS[view] || VIEWS.overview)(host);
 }
@@ -242,8 +244,6 @@ VIEWS.inbox = function (host) {
   }
   var threadEl = h("div", { class: "thread" },
     emptyState("Pick a conversation", "Choose a customer from the list to read and reply here."));
-  host.parentNode.style.padding = "0";
-  host.style.padding = "0";
   var filterBar = h("div", { class: "inbox-filters" });
   [["all", "All"], ["needs_human", "Needs me"], ["unread", "Unread"], ["open", "Open"]]
     .forEach(function (f) {

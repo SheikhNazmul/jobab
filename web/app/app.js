@@ -228,19 +228,29 @@ VIEWS.inbox = function (host) {
   var inbox = { active: null, filter: "all", convos: [] };
   window.__inbox = inbox;
   var listEl = h("div", { class: "convos" });
+  function emptyState(title, sub) {
+    return h("div", { class: "empty-state" },
+      h("div", { class: "empty-icon", html: '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+        '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3' +
+        'A8.5 8.5 0 1 1 21 11.5z"/><path d="M8.5 10.5h7M8.5 13.5h4.5"/></svg>' }),
+      h("div", { class: "empty-title" }, title),
+      sub ? h("div", { class: "empty-sub" }, sub) : null);
+  }
+  function avatar(name, sm) {
+    var initial = (name || "?").trim().charAt(0).toUpperCase() || "?";
+    return h("span", { class: "avatar" + (sm ? " sm" : ""), "aria-hidden": "true" }, initial);
+  }
   var threadEl = h("div", { class: "thread" },
-    h("div", { class: "empty" }, "Pick a conversation to read it."));
+    emptyState("Pick a conversation", "Choose a customer from the list to read and reply here."));
   host.parentNode.style.padding = "0";
   host.style.padding = "0";
-  var filterBar = h("div", { style: "padding:10px;border-bottom:1px solid var(--line);" +
-    "display:flex;gap:6px;background:var(--panel)" });
+  var filterBar = h("div", { class: "inbox-filters" });
   [["all", "All"], ["needs_human", "Needs me"], ["unread", "Unread"], ["open", "Open"]]
     .forEach(function (f) {
-      filterBar.appendChild(h("button", { class: "btn sm ghost", "data-f": f[0],
+      filterBar.appendChild(h("button", { class: "filter-chip", "data-f": f[0],
         onclick: function () { inbox.filter = f[0]; loadConvos(); } }, f[1]));
     });
-  var leftCol = h("div", { style: "display:flex;flex-direction:column;overflow:hidden" },
-    filterBar, listEl);
+  var leftCol = h("div", { class: "inbox-left" }, filterBar, listEl);
   host.appendChild(h("div", { class: "inbox" }, leftCol, threadEl));
 
   function loadConvos() {
@@ -252,7 +262,11 @@ VIEWS.inbox = function (host) {
   }
   function renderList() {
     clear(listEl);
-    if (!inbox.convos.length) { listEl.appendChild(h("div", { class: "empty" }, "No conversations.")); return; }
+    if (!inbox.convos.length) {
+      listEl.appendChild(emptyState("No conversations yet",
+        "New customer messages will appear here."));
+      return;
+    }
     inbox.convos.forEach(function (c) {
       var tags = [];
       if (c.needs_human) tags.push(h("span", { class: "tag bad" }, "needs me"));
@@ -260,18 +274,20 @@ VIEWS.inbox = function (host) {
       else tags.push(h("span", { class: "tag ai" }, "AI"));
       var el = h("div", { class: "convo" + (inbox.active === c.id ? " active" : ""),
         onclick: function () { openThread(c.id); } },
-        h("div", { class: "row1" },
-          h("span", { class: "name" }, c.contact.name),
-          h("span", { class: "tag" }, c.channel.type),
-          c.unread ? h("span", { class: "unread" }, String(c.unread)) : null),
-        h("div", { class: "prev" }, c.last_preview || ""),
-        h("div", { style: "margin-top:4px;display:flex;gap:5px" }, tags));
+        avatar(c.contact.name),
+        h("div", { class: "convo-main" },
+          h("div", { class: "row1" },
+            h("span", { class: "name" }, c.contact.name),
+            h("span", { class: "tag" }, c.channel.type),
+            c.unread ? h("span", { class: "unread" }, String(c.unread)) : null),
+          h("div", { class: "prev" }, c.last_preview || ""),
+          h("div", { class: "tags" }, tags)));
       listEl.appendChild(el);
     });
   }
   function openThread(id) {
     inbox.active = id; renderList();
-    clear(threadEl).appendChild(h("div", { class: "empty" }, "Loading…"));
+    clear(threadEl).appendChild(emptyState("Loading…"));
     Promise.all([api("GET", "/conversations/" + id),
       api("GET", "/conversations/" + id + "/messages")]).then(function (res) {
       renderThread(res[0], res[1].messages);
@@ -298,6 +314,7 @@ VIEWS.inbox = function (host) {
     }
     clear(threadEl);
     threadEl.appendChild(h("div", { class: "thread-head" },
+      avatar(convo.contact.name, true),
       h("span", { class: "name" }, convo.contact.name +
         (convo.contact.phone ? " · " + convo.contact.phone : "")),
       convo.ai_enabled ? h("span", { class: "tag ai" }, "AI on") : h("span", { class: "tag" }, "manual"),

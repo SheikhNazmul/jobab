@@ -20,7 +20,10 @@ engine = create_async_engine(
     pool_pre_ping=True,  # ping the database to check if it's still alive
     # Our tables live in DB_SCHEMA. `public` stays on the path because that is
     # where the pgvector extension puts its type and operators.
-    connect_args={"server_settings": {"search_path": f"{settings.DB_SCHEMA},public"}},
+    connect_args={
+        "server_settings": {"search_path": f"{settings.DB_SCHEMA},public"},
+        **({"ssl": "require"} if settings.DB_SSL else {}),
+    },
 )
 
 SessionLocal = async_sessionmaker(

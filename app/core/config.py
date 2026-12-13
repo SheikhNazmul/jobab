@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     DB_PASSWORD: SecretStr = SecretStr("postgres")
     DB_NAME: str = "sales_agent"
     DB_SCHEMA: str = "sales_agent"
+    # Managed Postgres outside the deployment network (Neon, Supabase,
+    # Render external) requires SSL; the Docker database does not.
+    DB_SSL: bool = False
 
     # --- accounts and plans ---------------------------------------------------
     ALLOW_SIGNUP: bool = True

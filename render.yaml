@@ -1,7 +1,9 @@
-# Jobab on Render (free tier): one Docker web service + one Postgres.
-# Apply via Render Dashboard -> New -> Blueprint -> SheikhNazmul/jobab.
-# Note: Render's free Postgres expires after 30 days; upgrade or move the
-# database before then. The free web service sleeps when idle.
+# Jobab on Render (free tier): one Docker web service.
+# The database is external (Neon free Postgres with pgvector): Render allows
+# only one active free database per workspace and somiti-db already holds it.
+# Apply via Render Dashboard -> New -> Blueprint -> SheikhNazmul/jobab, then
+# fill the sync:false values in the dashboard. The free web service sleeps
+# when idle.
 services:
   - type: web
     name: jobab
@@ -25,26 +27,19 @@ services:
         value: sheikhnazmulislamnir@gmail.com
       - key: DB_SCHEMA
         value: sales_agent
-      - key: DB_HOST
-        fromDatabase:
-          name: jobab-db
-          property: host
+      - key: DB_SSL
+        value: "true"
       - key: DB_PORT
-        fromDatabase:
-          name: jobab-db
-          property: port
+        value: "5432"
+      # From the Neon project connection details (host/user/password/db).
+      - key: DB_HOST
+        sync: false
       - key: DB_USER
-        fromDatabase:
-          name: jobab-db
-          property: user
+        sync: false
       - key: DB_PASSWORD
-        fromDatabase:
-          name: jobab-db
-          property: password
+        sync: false
       - key: DB_NAME
-        fromDatabase:
-          name: jobab-db
-          property: database
+        sync: false
       # Muse Ember 1.1 on the Meta Model API (free until 2026-12-15).
       # Only the API key is secret: set LLM_API_KEY in the Render dashboard
       # (AI replies stay off until it is set).
@@ -58,10 +53,3 @@ services:
         sync: false
       - key: META_VERIFY_TOKEN
         generateValue: true
-
-databases:
-  - name: jobab-db
-    plan: free
-    region: singapore
-    databaseName: sales_agent
-    user: jobab

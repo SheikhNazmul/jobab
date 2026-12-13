@@ -18,8 +18,15 @@ engine = create_async_engine(
     pool_size=5,
     max_overflow=10,
     pool_pre_ping=True,  # ping the database to check if it's still alive
-    # Our tables live in DB_SCHEMA. `public` stays on the path because that is
-    # where the pgvector extension puts its type and operators.
+    # Our tables live in DB_SCHEMA. Qualify every table with that schema at
+    # compile time instead of relying on the connection's search_path:
+    # pooled Postgres endpoints (e.g. Neon's PgBouncer) ignore or reset the
+    # search_path sent in the startup packet, which made unqualified names
+    # fail with 'relation "webhook_events" does not exist' in production.
+    # Alembic keeps its own engine/metadata, so migrations are unaffected.
+    execution_options={"schema_translate_map": {None: settings.DB_SCHEMA}},
+    # `public` stays on the path because that is where the pgvector
+    # extension puts its type and operators.
     connect_args={
         "server_settings": {"search_path": f"{settings.DB_SCHEMA},public"},
         **({"ssl": "require"} if settings.DB_SSL else {}),

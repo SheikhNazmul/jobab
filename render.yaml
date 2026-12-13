@@ -45,14 +45,15 @@ services:
         fromDatabase:
           name: jobab-db
           property: database
-      # Fill these in the Render dashboard when ready (AI replies stay off
-      # until all three LLM values are set).
+      # Muse Ember 1.1 on the Meta Model API (free until 2026-12-15).
+      # Only the API key is secret: set LLM_API_KEY in the Render dashboard
+      # (AI replies stay off until it is set).
       - key: LLM_BASE_URL
-        sync: false
+        value: https://api.meta.ai/v1
       - key: LLM_API_KEY
         sync: false
       - key: LLM_MODEL
-        sync: false
+        value: muse-ember-1.1
       - key: META_APP_SECRET
         sync: false
       - key: META_VERIFY_TOKEN

@@ -10,7 +10,7 @@ from datetime import timedelta
 from typing import Annotated
 
 from fastapi import Depends, Request
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -62,7 +62,13 @@ async def load_auth(session: AsyncSession, request: Request) -> AuthContext:
         raise Unauthorized("Sign in to continue.")
     user_session, user, shop, membership = row
     now = utcnow()
-    if user_session.expires_at <= now or not user.is_active or not shop.is_active:
+    idle = now - user_session.last_seen_at > timedelta(hours=settings.SESSION_IDLE_HOURS)
+    if user_session.expires_at <= now or idle or not user.is_active or not shop.is_active:
+        # Expired/idle sessions are removed, not just refused, so a stolen
+        # cookie cannot be revived by waiting.
+        await session.execute(
+            delete(UserSession).where(UserSession.token_hash == hashed))
+        await session.commit()
         raise Unauthorized("Your session has ended. Sign in again.")
     if now - user_session.last_seen_at > timedelta(minutes=10):
         user_session.last_seen_at = now

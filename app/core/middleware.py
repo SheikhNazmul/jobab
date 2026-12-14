@@ -29,7 +29,7 @@ MAX_UPLOAD_BODY = 4 * 1024 * 1024
 BASE_CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
     "img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; "
-    "frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+    "frame-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
 )
 # The homepage is one self-contained file with inline styles and scripts.
 SITE_CSP = (
@@ -61,6 +61,8 @@ def _security_headers(path: str) -> dict[str, str]:
         "Referrer-Policy": "strict-origin-when-cross-origin",
         "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
         "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "X-Permitted-Cross-Domain-Policies": "none",
     }
     if settings.cookie_secure:
         headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
@@ -70,6 +72,7 @@ def _security_headers(path: str) -> dict[str, str]:
         headers["Content-Security-Policy"] = BASE_CSP + "; frame-ancestors *"
     elif path == "/widget.js":
         headers["Cross-Origin-Resource-Policy"] = "cross-origin"
+        headers["Access-Control-Allow-Origin"] = "*"
     elif path == "/":
         headers["Content-Security-Policy"] = SITE_CSP
         headers["X-Frame-Options"] = "DENY"
@@ -80,7 +83,8 @@ def _security_headers(path: str) -> dict[str, str]:
         headers["Content-Security-Policy"] = BASE_CSP + "; frame-ancestors 'none'"
         headers["X-Frame-Options"] = "DENY"
 
-    if path.startswith("/api/") or path.startswith("/webhooks/"):
+    if path.startswith(("/api/", "/webhooks/", "/app")):
+        # Dashboard HTML/JS and API answers must never sit in a shared cache.
         headers["Cache-Control"] = "no-store"
     return headers
 

@@ -48,7 +48,10 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str = ""  # this account sees the platform admin screens
     TRIAL_CREDITS: int = 300
     TRIAL_DAYS: int = 14
-    SESSION_DAYS: int = 14
+    SESSION_DAYS: int = 14  # absolute session lifetime
+    SESSION_IDLE_HOURS: int = 168  # sign out after this long unused (7 days)
+    LOGIN_MAX_FAILURES: int = 5  # consecutive failures before lockout
+    LOGIN_LOCKOUT_MINUTES: int = 15
     # "Continue with Google" (OIDC). Both must be set for the button to show.
     GOOGLE_CLIENT_ID: str = ""
     GOOGLE_CLIENT_SECRET: SecretStr = SecretStr("")

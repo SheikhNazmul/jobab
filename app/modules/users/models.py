@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimeStampMixin
@@ -16,6 +16,24 @@ class User(Base, TimeStampMixin):
     # Argon2id hash, never the password itself.
     password: Mapped[str] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Login lockout: consecutive failures and when the lock lifts. Persisted
+    # so restarting the process does not reset an attacker's budget.
+    failed_login_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    # TOTP 2FA. Secrets are Fernet-encrypted; recovery codes are SHA-256
+    # hashes (JSON list) and each works once.
+    totp_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false")
+    totp_secret_encrypted: Mapped[str] = mapped_column(
+        String(255), default="", server_default="")
+    totp_pending_encrypted: Mapped[str] = mapped_column(
+        String(255), default="", server_default="")
+    totp_recovery_hashes: Mapped[str] = mapped_column(
+        Text, default="[]", server_default="[]")
+    totp_last_counter: Mapped[int] = mapped_column(
+        BigInteger, default=-1, server_default="-1")
 
 
 class UserSession(Base):
@@ -48,3 +66,19 @@ class PasswordResetToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TwoFactorChallenge(Base):
+    """Password (or Google) accepted, TOTP code still owed. The browser
+    holds the raw token in a short-lived HttpOnly cookie; only its hash
+    is stored, like sessions and reset tokens."""
+
+    __tablename__ = "two_factor_challenges"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    shop_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shops.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

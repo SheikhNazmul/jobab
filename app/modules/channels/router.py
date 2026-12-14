@@ -171,7 +171,10 @@ async def meta_subscribe(
 
 
 @router.patch("/{channel_id}")
-async def patch(channel_id: uuid.UUID, body: ChannelPatch, auth: OwnerDep, session: SessionDep):
+async def patch(
+    channel_id: uuid.UUID, body: ChannelPatch, request: Request,
+    auth: OwnerDep, session: SessionDep,
+):
     channel = await channels.get_channel(session, auth.shop.id, channel_id)
     if channel is None:
         raise NotFound("Channel not found.")
@@ -186,27 +189,38 @@ async def patch(channel_id: uuid.UUID, body: ChannelPatch, auth: OwnerDep, sessi
             raise AppError("Website chat has no access token.", code="no_token")
         channel.token_encrypted = encrypt_secret(body.token)
     await session.flush()
+    await audit(session, "channel.updated", shop_id=auth.shop.id, user_id=auth.user.id,
+                target=channel.type.value,
+                detail={"external_id": channel.external_id,
+                        "token_rotated": bool(body.token),
+                        "is_active": channel.is_active},
+                ip=client_ip(request))
     if body.token and channel.type == ChannelType.MESSENGER:
         await channels.subscribe_messenger(channel)  # best-effort
     return channels.channel_public(channel)
 
 
 @router.post("/{channel_id}/rotate-key")
-async def rotate_key(channel_id: uuid.UUID, auth: OwnerDep, session: SessionDep):
+async def rotate_key(channel_id: uuid.UUID, request: Request, auth: OwnerDep, session: SessionDep):
     channel = await channels.get_channel(session, auth.shop.id, channel_id)
     if channel is None or channel.type != ChannelType.WEBCHAT:
         raise NotFound("No such website chat channel.")
     channels.rotate_widget_key(channel)
     await session.flush()
+    await audit(session, "channel.widget_key_rotated", shop_id=auth.shop.id,
+                user_id=auth.user.id, ip=client_ip(request))
     return channels.channel_public(channel)
 
 
 @router.delete("/{channel_id}")
-async def delete(channel_id: uuid.UUID, auth: OwnerDep, session: SessionDep):
+async def delete(channel_id: uuid.UUID, request: Request, auth: OwnerDep, session: SessionDep):
     channel = await channels.get_channel(session, auth.shop.id, channel_id)
     if channel is None:
         raise NotFound("Channel not found.")
     if channel.type == ChannelType.WEBCHAT:
         raise AppError("The website chat channel cannot be removed.", code="keep_webchat")
+    await audit(session, "channel.deleted", shop_id=auth.shop.id, user_id=auth.user.id,
+                target=channel.type.value,
+                detail={"external_id": channel.external_id}, ip=client_ip(request))
     await session.delete(channel)
     return {"ok": True}

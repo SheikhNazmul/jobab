@@ -122,9 +122,13 @@ async def edit_product(
 
 
 @router.delete("/{product_id}")
-async def remove_product(product_id: uuid.UUID, auth: OwnerDep, session: SessionDep):
+async def remove_product(
+    product_id: uuid.UUID, request: Request, auth: OwnerDep, session: SessionDep
+):
     await _owned(session, auth, product_id)
     # Past orders keep their own copy of the item, so deleting is safe.
+    await audit(session, "catalog.product_deleted", shop_id=auth.shop.id,
+                user_id=auth.user.id, target=str(product_id), ip=client_ip(request))
     await session.execute(
         delete(Product).where(Product.id == product_id, Product.shop_id == auth.shop.id)
     )
@@ -132,9 +136,11 @@ async def remove_product(product_id: uuid.UUID, auth: OwnerDep, session: Session
 
 
 @router.post("/import")
-async def import_csv(body: CsvImportIn, auth: OwnerDep, session: SessionDep):
+async def import_csv(body: CsvImportIn, request: Request, auth: OwnerDep, session: SessionDep):
     rows, errors = parse_csv(body.csv)
     counts = await import_products(session, auth.shop.id, rows)
+    await audit(session, "catalog.csv_import", shop_id=auth.shop.id,
+                user_id=auth.user.id, detail=counts, ip=client_ip(request))
     spawn(refresh_embeddings(auth.shop.id), "refresh-embeddings")
     return {**counts, "errors": errors}
 

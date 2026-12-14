@@ -53,6 +53,7 @@ var state = { me: null, view: "overview", stream: null, counts: {} };
 // ---- boot ------------------------------------------------------------------
 var bootParams = new URLSearchParams(location.search);
 if (bootParams.get("reset_token")) renderReset(bootParams.get("reset_token"));
+else if (bootParams.get("two_factor")) renderTwoFactor();
 else api("GET", "/auth/me").then(function (me) { state.me = me; renderShell(); })
   .catch(function () { renderLogin(); });
 
@@ -67,8 +68,11 @@ function renderLogin(signup) {
       : { email: f.email.value, password: f.pw.value };
     errEl.textContent = "";
     api("POST", signup ? "/auth/signup" : "/auth/login", payload)
-      .then(function () { return api("GET", "/auth/me"); })
-      .then(function (me) { state.me = me; renderShell(); })
+      .then(function (r) {
+        if (r && r.two_factor_required) { renderTwoFactor(); return null; }
+        return api("GET", "/auth/me");
+      })
+      .then(function (me) { if (me) { state.me = me; renderShell(); } })
       .catch(function (err) { errEl.textContent = err.message || "Could not sign in."; });
   }
   var form = h("form", { onsubmit: submit },
@@ -161,6 +165,87 @@ function changePasswordCard() {
     h("button", { class: "btn ghost", type: "submit" }, "Change password"));
   return h("div", { class: "card" }, h("h3", {}, "Password"),
     h("div", { class: "body" }, form));
+}
+function renderTwoFactor() {
+  var errEl = h("p", { class: "err" });
+  var form = h("form", { onsubmit: function (e) {
+      e.preventDefault(); errEl.textContent = "";
+      api("POST", "/auth/2fa/verify", { code: e.target.code.value })
+        .then(function () { return api("GET", "/auth/me"); })
+        .then(function (me) { history.replaceState(null, "", "/app");
+          state.me = me; renderShell(); })
+        .catch(function (err) { errEl.textContent = err.message || "That code is incorrect."; });
+    } },
+    h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }), "Jobab"),
+    h("h1", {}, "Two-factor code"),
+    h("p", { class: "sub" }, "Enter the 6-digit code from your authenticator app, or a recovery code."),
+    field("Code", h("input", { name: "code", required: true, autocomplete: "one-time-code",
+      inputmode: "numeric", autofocus: true })),
+    h("button", { class: "btn block", type: "submit" }, "Verify"),
+    errEl,
+    h("p", { style: "text-align:center;margin:14px 0 0" },
+      h("button", { class: "link", type: "button",
+        onclick: function () { renderLogin(false); } }, "Back to sign in")));
+  clear(app).appendChild(h("div", { class: "auth" }, h("div", { class: "auth-card" }, form)));
+}
+function twoFactorCard() {
+  var body = h("div", { class: "body" });
+  var card = h("div", { class: "card" }, h("h3", {}, "Two-factor authentication"), body);
+  function show() {
+    clear(body);
+    if (state.me.two_factor_enabled) {
+      var pw = h("input", { type: "password", required: true, autocomplete: "current-password" });
+      var code = h("input", { required: true, autocomplete: "one-time-code" });
+      body.appendChild(h("form", { onsubmit: function (e) {
+          e.preventDefault();
+          api("POST", "/auth/2fa/disable",
+              { current_password: pw.value, code: code.value })
+            .then(function () { state.me.two_factor_enabled = false;
+              toast("Two-factor turned off."); show(); }).catch(fail);
+        } },
+        h("p", { class: "sub" }, "Two-factor is ON. Sign-in needs your authenticator code."),
+        field("Current password", pw), field("Code or recovery code", code),
+        h("button", { class: "btn ghost", type: "submit" }, "Turn off two-factor")));
+    } else {
+      var pw2 = h("input", { type: "password", required: true, autocomplete: "current-password" });
+      body.appendChild(h("form", { onsubmit: function (e) {
+          e.preventDefault();
+          api("POST", "/auth/2fa/setup", { current_password: pw2.value })
+            .then(showConfirm).catch(fail);
+        } },
+        h("p", { class: "sub" },
+          "Protect this account with an authenticator app (Google Authenticator, Authy)."),
+        field("Current password", pw2),
+        h("button", { class: "btn ghost", type: "submit" }, "Set up two-factor")));
+    }
+  }
+  function showConfirm(r) {
+    clear(body);
+    var code = h("input", { required: true, autocomplete: "one-time-code", inputmode: "numeric" });
+    body.appendChild(h("div", {},
+      h("p", { class: "sub" },
+        "In your authenticator app choose \u201cEnter a setup key\u201d and type this secret, " +
+        "or open the setup link on the phone with the app:"),
+      h("p", {}, h("code", { text: r.secret })),
+      h("p", {}, h("a", { href: r.otpauth_url }, "Open in authenticator app"))));
+    body.appendChild(h("form", { onsubmit: function (e) {
+        e.preventDefault();
+        api("POST", "/auth/2fa/confirm", { code: code.value })
+          .then(function (res) { state.me.two_factor_enabled = true;
+            clear(body);
+            body.appendChild(h("div", {},
+              h("p", { class: "sub" },
+                "Two-factor is ON. Save these recovery codes somewhere safe \u2014 " +
+                "each works once and they are shown only now:"),
+              h("pre", { text: res.recovery_codes.join("\n") }),
+              h("button", { class: "btn ghost", type: "button", onclick: show }, "Done")));
+          }).catch(fail);
+      } },
+      field("6-digit code from the app", code),
+      h("button", { class: "btn ghost", type: "submit" }, "Confirm and turn on")));
+  }
+  show();
+  return card;
 }
 function field(label, input) {
   return h("div", { class: "field" }, h("label", {}, label), input);
@@ -1071,6 +1156,7 @@ VIEWS.settings = function (host) {
       h("button", { class: "btn", type: "submit", style: "margin-top:4px" }, "Save settings"));
     host.appendChild(form);
     host.appendChild(changePasswordCard());
+    host.appendChild(twoFactorCard());
 
     function save(e) {
       e.preventDefault();

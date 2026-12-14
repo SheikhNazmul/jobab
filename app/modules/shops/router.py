@@ -46,7 +46,7 @@ async def put_settings(body: ShopSettings, request: Request, auth: OwnerDep, ses
 
 
 @router.patch("/profile")
-async def patch_profile(body: ShopProfileIn, auth: OwnerDep, session: SessionDep):
+async def patch_profile(body: ShopProfileIn, request: Request, auth: OwnerDep, session: SessionDep):
     name = clean_text(body.name, 160)
     await session.execute(update(Shop).where(Shop.id == auth.shop.id).values(name=name))
     return {"name": name}

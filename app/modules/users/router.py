@@ -10,7 +10,7 @@ from app.core.utils import clean_text, client_ip
 from app.db.session import SessionDep, SessionLocal
 from app.modules.shops.models import Role
 from app.modules.shops.service import audit, create_shop, credits_left
-from app.modules.users import google_oauth
+from app.modules.users import google_oauth, totp
 from app.modules.users.deps import AuthContext, AuthDep
 from app.modules.users.mail import send_reset_email
 from app.modules.users.models import User
@@ -20,18 +20,27 @@ from app.modules.users.schemas import (
     LoginIn,
     ResetPasswordIn,
     SignupIn,
+    TwoFactorCodeIn,
+    TwoFactorDisableIn,
+    TwoFactorSetupIn,
 )
 from app.modules.users.service import (
     authenticate,
+    clear_login_failures,
     consume_reset_token,
     create_reset_token,
     create_user,
     end_other_sessions,
     end_session,
+    end_two_factor_challenge,
     first_membership,
     get_user_by_email,
+    is_locked,
+    load_two_factor_challenge,
     normalize_email,
+    record_login_failure,
     start_session,
+    start_two_factor_challenge,
 )
 
 settings = get_settings()
@@ -52,6 +61,7 @@ def me_payload(auth: AuthContext) -> dict:
             "period_ends_at": shop.period_ends_at,
         },
         "role": auth.role.value,
+        "two_factor_enabled": auth.user.totp_enabled,
         "is_admin": auth.is_admin,
         "app": {
             "name": settings.APP_NAME,
@@ -101,13 +111,30 @@ async def login(body: LoginIn, request: Request, response: Response, session: Se
         300,
         "Too many sign-in attempts for this account. Wait five minutes and try again.",
     )
+    existing = await get_user_by_email(session, email)
+    if existing is not None and is_locked(existing):
+        await _audit_failure("auth.login_locked", email, ip)
+        # Same message as a wrong password: lock state must not reveal
+        # that the account exists.
+        raise Unauthorized("Email or password is incorrect.")
     user = await authenticate(session, email, body.password)
     membership = await first_membership(session, user.id) if user else None
     if user is None or membership is None:
+        if existing is not None and existing.is_active:
+            locked = record_login_failure(existing)
+            await session.commit()
+            if locked:
+                await _audit_failure("auth.account_locked", email, ip)
         await _audit_failure("auth.login_failed", email, ip)
         # One message for every failure, so nobody can test which emails exist.
         raise Unauthorized("Email or password is incorrect.")
 
+    clear_login_failures(user)
+    if user.totp_enabled:
+        await start_two_factor_challenge(session, user, membership.shop_id, response)
+        await audit(session, "auth.two_factor_challenged",
+                    shop_id=membership.shop_id, user_id=user.id, ip=ip)
+        return {"ok": False, "two_factor_required": True}
     await audit(
         session, "auth.login", shop_id=membership.shop_id, user_id=user.id, ip=ip
     )
@@ -115,8 +142,89 @@ async def login(body: LoginIn, request: Request, response: Response, session: Se
     return {"ok": True}
 
 
+@router.post("/2fa/verify")
+async def two_factor_verify(body: TwoFactorCodeIn, request: Request,
+                            response: Response, session: SessionDep):
+    """Second step of sign-in: TOTP or one-time recovery code."""
+    ip = client_ip(request)
+    enforce(f"2fa-ip:{ip}", 20, 300)
+    challenge = await load_two_factor_challenge(session, request)
+    if challenge is None:
+        raise Unauthorized("Sign in again to continue.")
+    enforce(f"2fa-user:{challenge.user_id}", 6, 300,
+            "Too many codes. Wait five minutes and sign in again.")
+    user = await session.get(User, challenge.user_id)
+    if user is None or not user.is_active or not totp.check_user_code(user, body.code):
+        await _audit_failure("auth.two_factor_failed",
+                             user.email if user else "", ip)
+        raise Unauthorized("That code is incorrect.")
+    shop_id = challenge.shop_id
+    await end_two_factor_challenge(session, request, response)
+    await audit(session, "auth.login", shop_id=shop_id, user_id=user.id, ip=ip,
+                detail={"two_factor": True})
+    await start_session(session, user, shop_id, request, response)
+    return {"ok": True}
+
+
+@router.post("/2fa/setup")
+async def two_factor_setup(body: TwoFactorSetupIn, request: Request,
+                           auth: AuthDep, session: SessionDep):
+    """Begin TOTP setup. The secret is shown once for the authenticator
+    app (manual entry or its QR scan of the otpauth URL) and only becomes
+    active after /2fa/confirm proves the app has it."""
+    enforce(f"2fa-setup:{auth.user.id}", 5, 900)
+    if auth.user.totp_enabled:
+        raise AppError("Two-factor is already on. Turn it off first to re-set it up.",
+                       code="two_factor_already_on")
+    if not await verify_password(body.current_password, auth.user.password):
+        raise AppError("Your current password is incorrect.", code="wrong_password")
+    secret, url = totp.begin_setup(auth.user)
+    await audit(session, "auth.two_factor_setup_started", shop_id=auth.shop.id,
+                user_id=auth.user.id, ip=client_ip(request))
+    return {"secret": secret, "otpauth_url": url}
+
+
+@router.post("/2fa/confirm")
+async def two_factor_confirm(body: TwoFactorCodeIn, request: Request,
+                             auth: AuthDep, session: SessionDep):
+    enforce(f"2fa-confirm:{auth.user.id}", 6, 300)
+    codes = totp.confirm_setup(auth.user, body.code)
+    if codes is None:
+        raise AppError("That code is incorrect. Check the app and try again.",
+                       code="two_factor_code_invalid")
+    await audit(session, "auth.two_factor_enabled", shop_id=auth.shop.id,
+                user_id=auth.user.id, ip=client_ip(request))
+    # Shown exactly once; only hashes are stored.
+    return {"ok": True, "recovery_codes": codes}
+
+
+@router.post("/2fa/disable")
+async def two_factor_disable(body: TwoFactorDisableIn, request: Request,
+                             auth: AuthDep, session: SessionDep):
+    enforce(f"2fa-disable:{auth.user.id}", 5, 900)
+    if not auth.user.totp_enabled:
+        return {"ok": True}
+    if not await verify_password(body.current_password, auth.user.password):
+        raise AppError("Your current password is incorrect.", code="wrong_password")
+    if not totp.check_user_code(auth.user, body.code):
+        raise AppError("That code is incorrect.", code="two_factor_code_invalid")
+    totp.disable(auth.user)
+    await end_other_sessions(session, auth.user.id, keep_hash=auth.session_hash)
+    await audit(session, "auth.two_factor_disabled", shop_id=auth.shop.id,
+                user_id=auth.user.id, ip=client_ip(request))
+    return {"ok": True}
+
+
 @router.post("/logout")
 async def logout(request: Request, response: Response, session: SessionDep):
+    try:
+        from app.modules.users.deps import load_auth
+
+        auth = await load_auth(session, request)
+        await audit(session, "auth.logout", shop_id=auth.shop.id,
+                    user_id=auth.user.id, ip=client_ip(request))
+    except AppError:
+        pass  # signing out an already-dead session is still fine
     await end_session(session, request, response)
     return {"ok": True}
 
@@ -235,6 +343,13 @@ async def google_callback(code: str, state: str, request: Request,
         await audit(session, "auth.google_login", shop_id=membership.shop_id,
                     user_id=user.id, ip=ip)
         membership_shop_id = membership.shop_id
+    if user.totp_enabled:
+        response = RedirectResponse("/app?two_factor=1", status_code=302)
+        await start_two_factor_challenge(session, user, membership_shop_id, response)
+        await audit(session, "auth.two_factor_challenged",
+                    shop_id=membership_shop_id, user_id=user.id, ip=ip,
+                    detail={"via": "google"})
+        return response
     response = RedirectResponse("/app", status_code=302)
     await start_session(session, user, membership_shop_id, request, response)
     return response

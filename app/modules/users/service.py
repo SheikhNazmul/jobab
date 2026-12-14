@@ -9,7 +9,7 @@ from app.core.config import get_settings
 from app.core.security import hash_password, new_token, token_hash, verify_password
 from app.core.utils import clean_text, client_ip, utcnow
 from app.modules.shops.models import Membership
-from app.modules.users.models import PasswordResetToken, User, UserSession
+from app.modules.users.models import PasswordResetToken, TwoFactorChallenge, User, UserSession
 
 settings = get_settings()
 
@@ -140,3 +140,74 @@ async def consume_reset_token(session: AsyncSession, token: str) -> User | None:
         )
     )
     return user
+
+
+# --- login lockout -------------------------------------------------------------
+
+def is_locked(user: User) -> bool:
+    return user.locked_until is not None and user.locked_until > utcnow()
+
+
+def record_login_failure(user: User) -> bool:
+    """Count a failure; returns True when this failure triggered a lock."""
+    user.failed_login_count = (user.failed_login_count or 0) + 1
+    if user.failed_login_count >= settings.LOGIN_MAX_FAILURES:
+        # Longer locks for repeat offenders, capped at 4 hours.
+        over = user.failed_login_count - settings.LOGIN_MAX_FAILURES
+        minutes = min(settings.LOGIN_LOCKOUT_MINUTES * (2 ** over), 240)
+        user.locked_until = utcnow() + timedelta(minutes=minutes)
+        return True
+    return False
+
+
+def clear_login_failures(user: User) -> None:
+    user.failed_login_count = 0
+    user.locked_until = None
+
+
+# --- two-factor challenge --------------------------------------------------------
+
+CHALLENGE_TTL = timedelta(minutes=5)
+CHALLENGE_COOKIE = "__Host-2fa" if settings.cookie_secure else "2fa"
+
+
+async def start_two_factor_challenge(
+    session: AsyncSession, user: User, shop_id: uuid.UUID, response: Response
+) -> None:
+    await session.execute(
+        delete(TwoFactorChallenge).where(TwoFactorChallenge.user_id == user.id))
+    token = new_token()
+    session.add(TwoFactorChallenge(
+        token_hash=token_hash(token), user_id=user.id, shop_id=shop_id,
+        expires_at=utcnow() + CHALLENGE_TTL,
+    ))
+    await session.flush()
+    response.set_cookie(
+        CHALLENGE_COOKIE, token, max_age=int(CHALLENGE_TTL.total_seconds()),
+        httponly=True, secure=settings.cookie_secure, samesite="lax", path="/",
+    )
+
+
+async def load_two_factor_challenge(
+    session: AsyncSession, request: Request
+) -> TwoFactorChallenge | None:
+    token = request.cookies.get(CHALLENGE_COOKIE)
+    if not token:
+        return None
+    row = await session.get(TwoFactorChallenge, token_hash(token))
+    if row is None or row.expires_at <= utcnow():
+        return None
+    return row
+
+
+async def end_two_factor_challenge(
+    session: AsyncSession, request: Request, response: Response
+) -> None:
+    token = request.cookies.get(CHALLENGE_COOKIE)
+    if token:
+        await session.execute(delete(TwoFactorChallenge).where(
+            TwoFactorChallenge.token_hash == token_hash(token)))
+    response.delete_cookie(
+        CHALLENGE_COOKIE, path="/", httponly=True,
+        secure=settings.cookie_secure, samesite="lax",
+    )

@@ -380,6 +380,7 @@ VIEWS.inbox = function (host) {
   function openThread(id) {
     inbox.active = id; renderList();
     grid.classList.remove("show-panel");
+    grid.classList.add("mobile-chat");
     clear(threadEl).appendChild(emptyState("Loading…"));
     Promise.all([api("GET", "/conversations/" + id),
       api("GET", "/conversations/" + id + "/messages"),
@@ -420,6 +421,8 @@ VIEWS.inbox = function (host) {
           .then(function () { toast(archived ? "Unarchived" : "Archived");
             loadConvos(); openThread(convo.id); }).catch(fail);
       } }, archived ? "Unarchive" : "Archive");
+    var backBtn = h("button", { class: "dark-btn back-btn", title: "Back to list",
+      onclick: function () { grid.classList.remove("mobile-chat", "show-panel"); } }, "←");
     var panelBtn = h("button", { class: "dark-btn", title: "Customer panel",
       onclick: function () { grid.classList.toggle("show-panel"); } }, "Panel");
     var input = h("input", { placeholder: "Write a reply…", maxlength: 4000 });
@@ -432,7 +435,7 @@ VIEWS.inbox = function (host) {
       }).catch(fail);
     }
     clear(threadEl);
-    threadEl.appendChild(h("div", { class: "thread-head" },
+    threadEl.appendChild(h("div", { class: "thread-head" }, backBtn,
       avatar(convo.contact.name, convo.channel.type, true),
       h("div", { class: "who" },
         h("div", { class: "name" }, convo.contact.name),
@@ -464,6 +467,8 @@ VIEWS.inbox = function (host) {
   function renderPanel(convo, panel) {
     panel = panel || { orders: [], complaints: [], notes: [], activity: [] };
     clear(panelEl);
+    panelEl.appendChild(h("button", { class: "dark-btn panel-close",
+      onclick: function () { grid.classList.remove("show-panel"); } }, "← Back to chat"));
     panelEl.appendChild(h("div", { class: "panel-card" },
       h("h4", {}, "Order Actions"),
       h("div", { class: "panel-actions" },

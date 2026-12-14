@@ -1,10 +1,17 @@
+import enum
 import uuid
 from datetime import datetime
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, TimeStampMixin
+from app.db.base import Base, TimeStampMixin, value_enum
+
+
+class ApprovalStatus(enum.StrEnum):
+    PENDING = "pending"   # signed up, waiting for the platform owner
+    APPROVED = "approved"  # may use the dashboard and AI
+    REJECTED = "rejected"  # blocked by the platform owner
 
 
 class User(Base, TimeStampMixin):
@@ -16,6 +23,15 @@ class User(Base, TimeStampMixin):
     # Argon2id hash, never the password itself.
     password: Mapped[str] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Owner approval: new signups start pending. Existing rows default to
+    # approved in the migration, so nobody already using Jobab is locked out.
+    approval_status: Mapped[ApprovalStatus] = mapped_column(
+        value_enum(ApprovalStatus), default=ApprovalStatus.APPROVED, index=True,
+        server_default=ApprovalStatus.APPROVED.value)
+    approval_decided_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    approval_decided_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     # Login lockout: consecutive failures and when the lock lifts. Persisted
     # so restarting the process does not reset an attacker's budget.
     failed_login_count: Mapped[int] = mapped_column(

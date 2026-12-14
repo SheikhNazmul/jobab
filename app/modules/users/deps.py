@@ -19,8 +19,8 @@ from app.core.security import token_hash
 from app.core.utils import utcnow
 from app.db.session import SessionDep, SessionLocal
 from app.modules.shops.models import Membership, Role, Shop
-from app.modules.users.models import User, UserSession
-from app.modules.users.service import COOKIE_NAME
+from app.modules.users.models import ApprovalStatus, User, UserSession
+from app.modules.users.service import COOKIE_NAME, is_approved
 
 settings = get_settings()
 
@@ -41,7 +41,8 @@ class AuthContext:
         return self.role in roles
 
 
-async def load_auth(session: AsyncSession, request: Request) -> AuthContext:
+async def load_auth(session: AsyncSession, request: Request,
+                    *, allow_unapproved: bool = False) -> AuthContext:
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         raise Unauthorized("Sign in to continue.")
@@ -70,6 +71,14 @@ async def load_auth(session: AsyncSession, request: Request) -> AuthContext:
             delete(UserSession).where(UserSession.token_hash == hashed))
         await session.commit()
         raise Unauthorized("Your session has ended. Sign in again.")
+    if not allow_unapproved and not is_approved(user):
+        # Pending/rejected accounts keep their session only so /me can show
+        # the waiting screen; every real dashboard/AI route stops here.
+        if user.approval_status == ApprovalStatus.REJECTED:
+            raise Forbidden("Your account was not approved. Contact the Jobab team.",
+                            code="approval_rejected")
+        raise Forbidden("Your account is waiting for owner approval.",
+                        code="approval_pending")
     if now - user_session.last_seen_at > timedelta(minutes=10):
         user_session.last_seen_at = now
     return AuthContext(user=user, shop=shop, role=membership.role, session_hash=hashed)
@@ -77,6 +86,11 @@ async def load_auth(session: AsyncSession, request: Request) -> AuthContext:
 
 async def get_auth(request: Request, session: SessionDep) -> AuthContext:
     return await load_auth(session, request)
+
+
+async def get_auth_any(request: Request, session: SessionDep) -> AuthContext:
+    """Session check without the approval gate (/me, logout only)."""
+    return await load_auth(session, request, allow_unapproved=True)
 
 
 async def auth_for_stream(request: Request) -> AuthContext:
@@ -104,6 +118,7 @@ async def require_admin(auth: Annotated[AuthContext, Depends(get_auth)]) -> Auth
 
 
 AuthDep = Annotated[AuthContext, Depends(get_auth)]
+AuthAnyDep = Annotated[AuthContext, Depends(get_auth_any)]
 # Permission groups (Platform Owner = ADMIN_EMAIL via AdminDep, separate):
 # Shop Owner: everything in own shop. Moderator: inbox/orders/comments.
 # Ads Specialist: read-only analytics/orders/leads.

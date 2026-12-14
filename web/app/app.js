@@ -54,8 +54,37 @@ var state = { me: null, view: "overview", stream: null, counts: {} };
 var bootParams = new URLSearchParams(location.search);
 if (bootParams.get("reset_token")) renderReset(bootParams.get("reset_token"));
 else if (bootParams.get("two_factor")) renderTwoFactor();
-else api("GET", "/auth/me").then(function (me) { state.me = me; renderShell(); })
+else api("GET", "/auth/me").then(enterApp)
   .catch(function () { renderLogin(); });
+
+// ---- owner approval --------------------------------------------------------
+function renderApproval(me) {
+  var rejected = me.approval_status === "rejected";
+  var card = h("div", { class: "auth-card" },
+    h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }), "Jobab"),
+    h("h1", {}, rejected ? "Account not approved" : "Waiting for approval"),
+    h("p", { class: "sub" }, rejected
+      ? "Your account was not approved by the Jobab owner. Please contact the Jobab team."
+      : "Your shop is created. The Jobab owner needs to approve your account "
+        + "before the dashboard and AI turn on. We will let you in as soon as it is approved."),
+    h("p", { class: "sub" }, me.user.email),
+    rejected ? null : h("button", { class: "btn block", onclick: function () {
+      api("GET", "/auth/me").then(function (m) {
+        if (m.approval_status === "approved") { state.me = m; renderShell(); }
+        else renderApproval(m);
+      }).catch(function () { renderLogin(); });
+    } }, "Check again"),
+    h("button", { class: "btn ghost block", style: "margin-top:10px", onclick: function () {
+      api("POST", "/auth/logout").then(function () { renderLogin(); })
+        .catch(function () { renderLogin(); });
+    } }, "Sign out"));
+  clear(app).appendChild(h("div", { class: "auth" }, card));
+}
+function enterApp(me) {
+  state.me = me;
+  if (me.approval_status && me.approval_status !== "approved") renderApproval(me);
+  else renderShell();
+}
 
 // ---- login -----------------------------------------------------------------
 function renderLogin(signup) {
@@ -72,7 +101,7 @@ function renderLogin(signup) {
         if (r && r.two_factor_required) { renderTwoFactor(); return null; }
         return api("GET", "/auth/me");
       })
-      .then(function (me) { if (me) { state.me = me; renderShell(); } })
+      .then(function (me) { if (me) enterApp(me); })
       .catch(function (err) { errEl.textContent = err.message || "Could not sign in."; });
   }
   var form = h("form", { onsubmit: submit },
@@ -103,7 +132,9 @@ function renderLogin(signup) {
         href: "/api/auth/google/start" }, "Continue with Google"));
   }).catch(function () {});
   var gerr = new URLSearchParams(location.search).get("google_error");
-  if (gerr) errEl.textContent = "Google sign-in did not work. Try again or use email.";
+  if (gerr === "rejected") errEl.textContent =
+    "Your account was not approved. Contact the Jobab team.";
+  else if (gerr) errEl.textContent = "Google sign-in did not work. Try again or use email.";
 }
 function renderForgot() {
   var errEl = h("p", { class: "err" });
@@ -172,8 +203,7 @@ function renderTwoFactor() {
       e.preventDefault(); errEl.textContent = "";
       api("POST", "/auth/2fa/verify", { code: e.target.code.value })
         .then(function () { return api("GET", "/auth/me"); })
-        .then(function (me) { history.replaceState(null, "", "/app");
-          state.me = me; renderShell(); })
+        .then(function (me) { history.replaceState(null, "", "/app"); enterApp(me); })
         .catch(function (err) { errEl.textContent = err.message || "That code is incorrect."; });
     } },
     h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }), "Jobab"),
@@ -1241,6 +1271,33 @@ VIEWS.team = function (host) {
 
 // ---- admin -----------------------------------------------------------------
 VIEWS.admin = function (host) {
+  var pendingCard = h("div", { class: "card" },
+    h("h3", {}, "Pending approvals — new users waiting for you"),
+    h("div", { class: "body", id: "pending-users" }, "Loading…"));
+  host.appendChild(pendingCard);
+  api("GET", "/admin/pending-users").then(function (r) {
+    var host2 = clear(document.getElementById("pending-users"));
+    if (!r.users.length) { host2.appendChild(h("p", { class: "sub" },
+      "No one is waiting. New signups will appear here.")); return; }
+    var t = h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "User"),
+      h("th", {}, "Shop"), h("th", {}, "Signed up"), h("th", {}, ""))));
+    var tb = h("tbody");
+    r.users.forEach(function (u) {
+      function decide(action, label) {
+        return h("button", { class: "btn ghost sm", style: "margin-left:6px",
+          onclick: function () {
+            api("POST", "/admin/users/" + u.id + "/" + action)
+              .then(function () { toast(label); go("admin"); }).catch(fail);
+          } }, label);
+      }
+      tb.appendChild(h("tr", {},
+        h("td", {}, (u.name || "") + " (" + u.email + ")"),
+        h("td", {}, u.shop_name || "—"),
+        h("td", {}, when(u.created_at)),
+        h("td", {}, decide("approve", "Approve"), decide("reject", "Reject"))));
+    });
+    t.appendChild(tb); host2.appendChild(t);
+  }).catch(fail);
   api("GET", "/admin/overview").then(function (o) {
     var tiles = h("div", { class: "tiles" });
     [["Shops", o.shops], ["Active", o.active_shops], ["Orders 30d", o.orders_30d],

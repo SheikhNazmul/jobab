@@ -9,7 +9,13 @@ from app.core.config import get_settings
 from app.core.security import hash_password, new_token, token_hash, verify_password
 from app.core.utils import clean_text, client_ip, utcnow
 from app.modules.shops.models import Membership
-from app.modules.users.models import PasswordResetToken, TwoFactorChallenge, User, UserSession
+from app.modules.users.models import (
+    ApprovalStatus,
+    PasswordResetToken,
+    TwoFactorChallenge,
+    User,
+    UserSession,
+)
 
 settings = get_settings()
 
@@ -26,11 +32,30 @@ async def get_user_by_email(session: AsyncSession, email: str) -> User | None:
     return await session.scalar(select(User).where(User.email == normalize_email(email)))
 
 
-async def create_user(session: AsyncSession, name: str, email: str, password: str) -> User:
+def is_platform_owner(email: str) -> bool:
+    admin = settings.ADMIN_EMAIL.strip().lower()
+    return bool(admin) and normalize_email(email) == admin
+
+
+def initial_approval(email: str) -> ApprovalStatus:
+    """Self signups wait for the owner; the owner never waits for himself."""
+    return (ApprovalStatus.APPROVED if is_platform_owner(email)
+            else ApprovalStatus.PENDING)
+
+
+def is_approved(user: User) -> bool:
+    return is_platform_owner(user.email) or user.approval_status == ApprovalStatus.APPROVED
+
+
+async def create_user(session: AsyncSession, name: str, email: str, password: str,
+                      approval_status: ApprovalStatus = ApprovalStatus.APPROVED) -> User:
+    # Default approved: team members are added by an approved shop owner.
+    # Self signups pass initial_approval(email) explicitly.
     user = User(
         name=clean_text(name, 120),
         email=normalize_email(email),
         password=await hash_password(password),
+        approval_status=approval_status,
     )
     session.add(user)
     await session.flush()

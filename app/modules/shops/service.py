@@ -12,7 +12,7 @@ from app.modules.automation.models import UsageEvent
 from app.modules.channels.models import Channel, ChannelType
 from app.modules.shops.models import AuditLog, Membership, Role, Shop
 from app.modules.shops.schemas import ShopSettings
-from app.modules.users.models import User
+from app.modules.users.models import ApprovalStatus, User
 
 settings = get_settings()
 
@@ -32,6 +32,17 @@ def period_active(shop: Shop) -> bool:
 
 def can_use_ai(shop: Shop) -> bool:
     return shop.is_active and period_active(shop) and credits_left(shop) > 0
+
+
+async def shop_owner_approved(session: AsyncSession, shop_id: uuid.UUID) -> bool:
+    """AI runs only for approved owners (the platform owner always counts)."""
+    rows = await session.execute(
+        select(User.email, User.approval_status)
+        .join(Membership, Membership.user_id == User.id)
+        .where(Membership.shop_id == shop_id, Membership.role == Role.OWNER))
+    admin = settings.ADMIN_EMAIL.strip().lower()
+    return any(status == ApprovalStatus.APPROVED or (admin and email == admin)
+               for email, status in rows)
 
 
 async def create_shop(session: AsyncSession, name: str, owner: User) -> Shop:

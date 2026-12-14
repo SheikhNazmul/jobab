@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.core.errors import NotFound
 from app.core.utils import client_ip, utcnow
@@ -18,7 +18,7 @@ from app.modules.orders.models import Order
 from app.modules.shops.models import Membership, Role, Shop
 from app.modules.shops.service import audit
 from app.modules.users.deps import AdminDep
-from app.modules.users.models import User
+from app.modules.users.models import ApprovalStatus, User, UserSession
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -74,6 +74,9 @@ async def overview(auth: AdminDep, session: SessionDep):
             select(func.count()).select_from(Shop).where(Shop.is_active.is_(True))) or 0,
         "orders_30d": await session.scalar(
             select(func.count()).select_from(Order).where(Order.created_at >= since)) or 0,
+        "pending_users": await session.scalar(
+            select(func.count()).select_from(User).where(
+                User.approval_status == ApprovalStatus.PENDING)) or 0,
         "ai_replies_30d": await session.scalar(
             select(func.count()).select_from(UsageEvent).where(
                 UsageEvent.kind == "ai_reply", UsageEvent.created_at >= since)) or 0,
@@ -130,3 +133,54 @@ async def set_active(
                 user_id=auth.user.id, detail={"is_active": body.is_active},
                 ip=client_ip(request))
     return {"ok": True, "is_active": shop.is_active}
+
+
+@router.get("/pending-users")
+async def pending_users(auth: AdminDep, session: SessionDep):
+    """Signups waiting for the platform owner's decision, oldest first."""
+    rows = await session.execute(
+        select(User, Shop.name)
+        .outerjoin(Membership, (Membership.user_id == User.id)
+                   & (Membership.role == Role.OWNER))
+        .outerjoin(Shop, Shop.id == Membership.shop_id)
+        .where(User.approval_status == ApprovalStatus.PENDING)
+        .order_by(User.created_at)
+    )
+    seen, users = set(), []
+    for user, shop_name in rows:
+        if user.id in seen:
+            continue
+        seen.add(user.id)
+        users.append({
+            "id": str(user.id), "name": user.name, "email": user.email,
+            "shop_name": shop_name or "", "created_at": user.created_at,
+        })
+    return {"users": users}
+
+
+async def _decide(session, user_id, status, auth, request):
+    user = await session.get(User, user_id)
+    if user is None:
+        raise NotFound("User not found.")
+    user.approval_status = status
+    user.approval_decided_at = utcnow()
+    user.approval_decided_by_id = auth.user.id
+    if status == ApprovalStatus.REJECTED:
+        # Blocked means blocked: every signed-in browser is signed out.
+        await session.execute(
+            delete(UserSession).where(UserSession.user_id == user.id))
+    await audit(session, f"admin.user_{status.value}", user_id=auth.user.id,
+                target=user.email, ip=client_ip(request))
+    return {"ok": True, "approval_status": status.value}
+
+
+@router.post("/users/{user_id}/approve")
+async def approve_user(user_id: uuid.UUID, request: Request,
+                       auth: AdminDep, session: SessionDep):
+    return await _decide(session, user_id, ApprovalStatus.APPROVED, auth, request)
+
+
+@router.post("/users/{user_id}/reject")
+async def reject_user(user_id: uuid.UUID, request: Request,
+                      auth: AdminDep, session: SessionDep):
+    return await _decide(session, user_id, ApprovalStatus.REJECTED, auth, request)

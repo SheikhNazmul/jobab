@@ -179,7 +179,7 @@ async def _handle_comment(channel_type: ChannelType, comment: InboundComment) ->
     from app.modules.agent import guard
     from app.modules.shops.models import Shop
     from app.modules.shops.schemas import ShopSettings
-    from app.modules.shops.service import can_use_ai, spend_credit
+    from app.modules.shops.service import can_use_ai, shop_owner_approved, spend_credit
 
     # Never reply to our own Page/IG account (would loop).
     if comment.author_id and comment.author_id == comment.channel_external_id:
@@ -207,7 +207,8 @@ async def _handle_comment(channel_type: ChannelType, comment: InboundComment) ->
         hit = guard.classify(comment.text)
         if hit is not None and hit.category in ("injection", "abuse", "off_topic"):
             log_row.status = "skipped_guard"  # no public answer to abuse/jailbreak
-        elif shop_settings.comments.auto_reply and token:
+        elif (shop_settings.comments.auto_reply and token
+              and await shop_owner_approved(session, shop.id)):
             text = shop_settings.comments.public_text
             if shop_settings.comments.ai_reply and hit is None and can_use_ai(shop):
                 if await spend_credit(session, shop.id, "comment_reply"):

@@ -11,9 +11,9 @@ from app.db.session import SessionDep, SessionLocal
 from app.modules.shops.models import Role
 from app.modules.shops.service import audit, create_shop, credits_left
 from app.modules.users import google_oauth, totp
-from app.modules.users.deps import AuthContext, AuthDep
+from app.modules.users.deps import AuthAnyDep, AuthContext, AuthDep
 from app.modules.users.mail import send_reset_email
-from app.modules.users.models import User
+from app.modules.users.models import ApprovalStatus, User
 from app.modules.users.schemas import (
     ChangePasswordIn,
     ForgotPasswordIn,
@@ -35,6 +35,8 @@ from app.modules.users.service import (
     end_two_factor_challenge,
     first_membership,
     get_user_by_email,
+    initial_approval,
+    is_approved,
     is_locked,
     load_two_factor_challenge,
     normalize_email,
@@ -62,6 +64,8 @@ def me_payload(auth: AuthContext) -> dict:
         },
         "role": auth.role.value,
         "two_factor_enabled": auth.user.totp_enabled,
+        "approval_status": ("approved" if auth.is_admin
+                            else auth.user.approval_status.value),
         "is_admin": auth.is_admin,
         "app": {
             "name": settings.APP_NAME,
@@ -93,9 +97,11 @@ async def signup(body: SignupIn, request: Request, response: Response, session: 
     if await get_user_by_email(session, body.email):
         raise Conflict("An account with this email already exists. Sign in instead.")
 
-    user = await create_user(session, body.name, body.email, body.password)
+    user = await create_user(session, body.name, body.email, body.password,
+                             approval_status=initial_approval(body.email))
     shop = await create_shop(session, clean_text(body.shop_name, 160), user)
-    await audit(session, "auth.signup", shop_id=shop.id, user_id=user.id, ip=ip)
+    await audit(session, "auth.signup", shop_id=shop.id, user_id=user.id, ip=ip,
+                detail={"approval_status": user.approval_status.value})
     await start_session(session, user, shop.id, request, response)
     return me_payload(AuthContext(user=user, shop=shop, role=Role.OWNER, session_hash=""))
 
@@ -129,6 +135,10 @@ async def login(body: LoginIn, request: Request, response: Response, session: Se
         # One message for every failure, so nobody can test which emails exist.
         raise Unauthorized("Email or password is incorrect.")
 
+    if user.approval_status == ApprovalStatus.REJECTED and not is_approved(user):
+        await _audit_failure("auth.login_rejected", email, ip)
+        raise Forbidden("Your account was not approved. Contact the Jobab team.",
+                        code="approval_rejected")
     clear_login_failures(user)
     if user.totp_enabled:
         await start_two_factor_challenge(session, user, membership.shop_id, response)
@@ -158,6 +168,9 @@ async def two_factor_verify(body: TwoFactorCodeIn, request: Request,
         await _audit_failure("auth.two_factor_failed",
                              user.email if user else "", ip)
         raise Unauthorized("That code is incorrect.")
+    if user.approval_status == ApprovalStatus.REJECTED and not is_approved(user):
+        raise Forbidden("Your account was not approved. Contact the Jobab team.",
+                        code="approval_rejected")
     shop_id = challenge.shop_id
     await end_two_factor_challenge(session, request, response)
     await audit(session, "auth.login", shop_id=shop_id, user_id=user.id, ip=ip,
@@ -220,7 +233,7 @@ async def logout(request: Request, response: Response, session: SessionDep):
     try:
         from app.modules.users.deps import load_auth
 
-        auth = await load_auth(session, request)
+        auth = await load_auth(session, request, allow_unapproved=True)
         await audit(session, "auth.logout", shop_id=auth.shop.id,
                     user_id=auth.user.id, ip=client_ip(request))
     except AppError:
@@ -230,7 +243,7 @@ async def logout(request: Request, response: Response, session: SessionDep):
 
 
 @router.get("/me")
-async def me(auth: AuthDep):
+async def me(auth: AuthAnyDep):
     return me_payload(auth)
 
 
@@ -323,18 +336,23 @@ async def google_callback(code: str, state: str, request: Request,
     user = await get_user_by_email(session, profile["email"])
     if user is not None and not user.is_active:
         return RedirectResponse("/app?google_error=inactive", status_code=302)
+    if (user is not None and user.approval_status == ApprovalStatus.REJECTED
+            and not is_approved(user)):
+        return RedirectResponse("/app?google_error=rejected", status_code=302)
     if user is None:
         if not settings.ALLOW_SIGNUP:
             return RedirectResponse("/app?google_error=closed", status_code=302)
         # Random unusable password: Google accounts sign in with Google, or
         # set a password later through forgot-password.
         user = await create_user(session, profile["name"] or profile["email"],
-                                 profile["email"], new_token(32))
+                                 profile["email"], new_token(32),
+                                 approval_status=initial_approval(profile["email"]))
         shop_name = clean_text(profile["name"], 120)
         shop = await create_shop(
             session, f"{shop_name}'s shop" if shop_name else "My shop", user)
         await audit(session, "auth.google_signup", shop_id=shop.id,
-                    user_id=user.id, ip=ip)
+                    user_id=user.id, ip=ip,
+                    detail={"approval_status": user.approval_status.value})
         membership_shop_id = shop.id
     else:
         membership = await first_membership(session, user.id)

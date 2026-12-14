@@ -30,7 +30,7 @@ from app.modules.inbox.models import (
 )
 from app.modules.shops.models import Shop
 from app.modules.shops.schemas import ShopSettings
-from app.modules.shops.service import can_use_ai, spend_credit
+from app.modules.shops.service import can_use_ai, shop_owner_approved, spend_credit
 
 log = logging.getLogger("app.agent")
 settings = get_settings()
@@ -61,6 +61,8 @@ async def generate_reply(
         return ReplyResult(skipped="ai_off")
     if not settings.llm_configured:
         return ReplyResult(skipped="not_configured")
+    if not await shop_owner_approved(session, shop.id):
+        return ReplyResult(skipped="approval_pending")
     latest = await session.scalar(
         select(Message).where(Message.conversation_id == conversation.id,
                               Message.direction == Direction.IN)

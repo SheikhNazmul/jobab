@@ -31,6 +31,7 @@ from app.modules.inbox.models import (
 from app.modules.orders.models import Order
 from app.modules.shops.models import Shop
 from app.modules.shops.schemas import ShopSettings
+from app.modules.shops.service import shop_owner_approved
 
 log = logging.getLogger("app.agent.followup")
 
@@ -59,6 +60,8 @@ async def run_followups(limit: int = 50) -> int:
         for convo in convos:
             shop = await session.get(Shop, convo.shop_id)
             if shop is None or not shop.is_active:
+                continue
+            if not await shop_owner_approved(session, shop.id):
                 continue
             cfg = ShopSettings.model_validate(shop.settings or {}).followup
             if not cfg.enabled or not due(convo.last_customer_at, now, cfg.hours):

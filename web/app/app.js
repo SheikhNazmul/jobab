@@ -46,6 +46,67 @@ function toast(msg, bad) {
   setTimeout(function () { t.remove(); }, 2600);
 }
 function fail(e) { toast((e && e.message) || "Something went wrong", true); }
+var ICONS = {
+  overview: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  inbox: '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5z"/>',
+  orders: '<path d="M6 7h15l-1.5 9h-12z"/><path d="M6 7L5 3H2"/><circle cx="9" cy="20" r="1.6"/><circle cx="18" cy="20" r="1.6"/>',
+  products: '<path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+  leads: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5"/><path d="M16 5.5a3.5 3.5 0 0 1 0 6.4M18.5 15.4c1.6.7 2.7 2.2 3 4.6"/>',
+  complaints: '<path d="M12 3L2 20h20z"/><path d="M12 10v4M12 17.5v.5"/>',
+  channels: '<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  settings: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>',
+  team: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5"/><path d="M16 5.5a3.5 3.5 0 0 1 0 6.4M18.5 15.4c1.6.7 2.7 2.2 3 4.6"/>',
+  admin: '<path d="M12 3l7 3v5c0 4.5-3 8.4-7 10-4-1.6-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  chev: '<path d="M5 8l7 7 7-7"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c.9-3.8 4.1-6 8-6s7.1 2.2 8 6"/>',
+  shop: '<path d="M4 7l1.2-3h13.6L20 7M4 7v13h16V7M4 7h16M9 20v-6h6v6"/>',
+  money: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="3"/>',
+  msg: '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5z"/>',
+  spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+  bolt: '<path d="M13 2L4 14h6l-1 8 9-12h-6z"/>'
+};
+function svgEl(name, cls) {
+  var wrap = h("span", { html: '<svg class="' + (cls || "") + '" viewBox="0 0 24 24" ' +
+    'aria-hidden="true">' + (ICONS[name] || "") + "</svg>" });
+  return wrap.firstChild;
+}
+/* Nice dropdown: button + animated menu, closes on outside click / Escape. */
+function dropdown(btnChildren, menuChildren, opts) {
+  opts = opts || {};
+  var wrap = h("div", { class: "dd" });
+  var btn = h("button", { class: "dd-btn", type: "button", "aria-haspopup": "true" },
+    btnChildren, svgEl("chev", "chev"));
+  var menu = h("div", { class: "dd-menu" + (opts.left ? " left" : "") }, menuChildren);
+  btn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    var wasOpen = wrap.classList.contains("open");
+    closeDropdowns();
+    if (!wasOpen) wrap.classList.add("open");
+  });
+  menu.addEventListener("click", function () { wrap.classList.remove("open"); });
+  wrap.appendChild(btn); wrap.appendChild(menu);
+  return wrap;
+}
+function closeDropdowns() {
+  document.querySelectorAll(".dd.open").forEach(function (d) { d.classList.remove("open"); });
+}
+document.addEventListener("click", closeDropdowns);
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Escape") { closeDropdowns(); toggleNav(false); }
+});
+function toggleNav(force) {
+  var shell = document.querySelector(".shell");
+  if (!shell) return;
+  if (window.innerWidth <= 860) {
+    shell.classList.toggle("nav-open", force != null ? force : undefined);
+  } else if (force == null) {
+    var collapsed = shell.classList.toggle("collapsed");
+    try { localStorage.setItem("jobab-nav", collapsed ? "collapsed" : "open"); } catch (e) {}
+  }
+}
 
 var app = document.getElementById("app");
 var state = { me: null, view: "overview", stream: null, counts: {} };
@@ -141,7 +202,7 @@ function renderForgot() {
   var form = h("form", { onsubmit: function (e) {
       e.preventDefault(); errEl.textContent = "";
       api("POST", "/auth/forgot-password", { email: e.target.email.value })
-        .then(function (r) { errEl.style.color = "green"; errEl.textContent = r.message; })
+        .then(function (r) { errEl.style.color = "#34d399"; errEl.textContent = r.message; })
         .catch(function (err) { errEl.textContent = err.message || "Could not send the link."; });
     } },
     h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }), "Jobab"),
@@ -296,32 +357,75 @@ function renderShell() {
   var items = NAV.filter(function (n) { return !allowed || allowed.indexOf(n[0]) >= 0; });
   if (state.me.is_admin) items.push(["admin", "Platform Admin"]);
   items.forEach(function (it) {
-    var btn = h("button", { "data-view": it[0],
-      onclick: function () { go(it[0]); } }, it[1]);
+    var btn = h("button", { "data-view": it[0], title: it[1],
+      onclick: function () { go(it[0]); toggleNav(false); } },
+      svgEl(it[0]), h("span", { class: "nav-label" }, it[1]));
     if (it[0] === "inbox") btn.appendChild(h("span", { class: "count hidden", id: "nav-human" }));
     nav.appendChild(btn);
   });
   var shop = state.me.shop;
+  var initial = (state.me.user.name || state.me.user.email || "?").trim().charAt(0).toUpperCase();
+  var shopDd = dropdown(
+    [h("span", { class: "dd-avatar" }, (shop.name || "J").trim().charAt(0).toUpperCase()),
+     h("span", { class: "dd-name" }, shop.name)],
+    [h("div", { class: "dd-head" }, h("b", {}, shop.name),
+       h("span", {}, "Plan: " + shop.plan + " · Credits " + shop.credits_left +
+         " / " + shop.credits_total)),
+     role === "owner" ? h("button", { class: "dd-item",
+       onclick: function () { go("channels"); } }, svgEl("channels"), "Channels") : null,
+     role !== "ads_specialist" ? h("button", { class: "dd-item",
+       onclick: function () { go("products"); } }, svgEl("products"), "Products") : null,
+     role === "owner" ? h("button", { class: "dd-item",
+       onclick: function () { go("settings"); } }, svgEl("settings"), "Shop settings")
+       : h("div", { class: "dd-note" }, roleLabel() + " access")],
+    { left: true });
+  var userDd = dropdown(
+    [h("span", { class: "dd-avatar" }, initial),
+     h("span", { class: "dd-name" }, state.me.user.name || state.me.user.email)],
+    [h("div", { class: "dd-head" }, h("b", {}, state.me.user.name || shop.name),
+       h("span", {}, state.me.user.email + " · " + roleLabel())),
+     role === "owner" ? h("button", { class: "dd-item",
+       onclick: function () { go("settings"); } }, svgEl("settings"), "Settings") : null,
+     role === "owner" ? h("button", { class: "dd-item",
+       onclick: function () { go("team"); } }, svgEl("team"), "Team") : null,
+     state.me.is_admin ? h("button", { class: "dd-item",
+       onclick: function () { go("admin"); } }, svgEl("admin"), "Platform Admin") : null,
+     h("div", { class: "dd-sep" }),
+     h("button", { class: "dd-item danger", onclick: logout },
+       svgEl("logout"), "Sign out")]);
   var shell = h("div", { class: "shell" },
     h("aside", { class: "side" },
-      h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }), "Jobab"),
+      h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }),
+        h("span", { class: "brand-name" }, "Jobab")),
       nav,
       h("div", { class: "who" },
-        h("b", {}, shop.name),
-        h("span", {}, state.me.user.email), h("br"),
-        h("button", { class: "link", style: "margin-top:6px",
-          onclick: logout }, "Sign out"))),
+        h("span", { class: "who-text" }, h("b", {}, shop.name), state.me.user.email))),
+    h("div", { class: "scrim", onclick: function () { toggleNav(false); } }),
     h("div", { class: "main" },
       h("div", { class: "topbar" },
+        h("button", { class: "icon-btn", title: "Open / close menu",
+          "aria-label": "Toggle sidebar",
+          onclick: function () { toggleNav(); } }, svgEl("menu")),
         h("h2", { id: "view-title" }, "Overview"),
-        h("span", { class: "credits", id: "credits" })),
+        h("span", { class: "spacer" }),
+        h("span", { class: "credits", id: "credits" }),
+        shopDd, userDd),
       h("div", { class: "view", id: "view" })));
+  try {
+    if (localStorage.getItem("jobab-nav") === "collapsed" && window.innerWidth > 860)
+      shell.classList.add("collapsed");
+  } catch (e) {}
   clear(app).appendChild(shell);
   updateCredits();
   connectStream();
   // Returning from Facebook Login lands on Channels with the Page picker.
   var fb = new URLSearchParams(location.search);
   go(fb.has("fb_pending") || fb.has("fb_error") ? "channels" : "overview");
+}
+function roleLabel() {
+  if (state.me.is_admin) return "Platform Owner";
+  return { owner: "Shop Owner", moderator: "Moderator",
+    ads_specialist: "Ads Specialist" }[state.me.role] || state.me.role;
 }
 function updateCredits() {
   var s = state.me.shop;
@@ -394,14 +498,15 @@ VIEWS.overview = function (host) {
   api("GET", "/analytics/overview").then(function (o) {
     var t = o.totals;
     var defs = [
-      ["Orders today", t.orders_today], ["Revenue today", money(t.revenue_today)],
-      ["Messages today", t.messages_today], ["AI replies today", t.ai_replies_today],
-      ["Needs a person", t.needs_human], ["New leads today", t.new_leads_today],
-      ["To review", t.orders_to_review], ["Credits left", t.credits_left],
+      ["Orders today", t.orders_today, "orders"], ["Revenue today", money(t.revenue_today), "money"],
+      ["Messages today", t.messages_today, "msg"], ["AI replies today", t.ai_replies_today, "spark"],
+      ["Needs a person", t.needs_human, "user"], ["New leads today", t.new_leads_today, "leads"],
+      ["To review", t.orders_to_review, "eye"], ["Credits left", t.credits_left, "bolt"],
     ];
     defs.forEach(function (d) {
       tiles.appendChild(h("div", { class: "tile" },
-        h("div", { class: "k" }, d[0]), h("div", { class: "v" }, String(d[1]))));
+        h("div", { class: "k" }, svgEl(d[2]), d[0]),
+        h("div", { class: "v" }, String(d[1]))));
     });
     refreshHumanBadge();
     drawChart(document.getElementById("chart"), o.days);
@@ -410,22 +515,30 @@ VIEWS.overview = function (host) {
 
 function drawChart(host, days) {
   clear(host);
+  if (!days || !days.length) {
+    host.appendChild(h("p", { class: "muted" }, "No activity yet."));
+    return;
+  }
   var max = Math.max(1, Math.max.apply(null, days.map(function (d) {
     return Math.max(d.customer_messages, d.orders); })));
-  var row = h("div", { style: "display:flex;gap:6px;align-items:flex-end;height:150px" });
-  days.forEach(function (d) {
-    var col = h("div", { style: "flex:1;display:flex;flex-direction:column;justify-content:flex-end;" +
-      "gap:2px;align-items:center", title: d.date + ": " + d.customer_messages + " msgs, " +
-      d.orders + " orders" },
-      h("div", { style: "width:60%;background:#cdd7e4;border-radius:3px 3px 0 0;height:" +
-        (d.customer_messages / max * 120) + "px" }),
-      h("div", { style: "width:60%;background:var(--brand);border-radius:3px 3px 0 0;height:" +
-        (d.orders / max * 120) + "px" }));
+  var row = h("div", { class: "chart-row" });
+  days.forEach(function (d, i) {
+    var dayLabel = new Date(d.date).toLocaleDateString("en-GB",
+      { day: "numeric", month: "short" });
+    var col = h("div", { class: "chart-col",
+      title: d.date + ": " + d.customer_messages + " messages, " + d.orders + " orders" },
+      h("div", { class: "chart-bars" },
+        h("div", { class: "chart-bar msgs", style: "height:" +
+          Math.max(2, d.customer_messages / max * 128) + "px" }),
+        h("div", { class: "chart-bar orders", style: "height:" +
+          Math.max(2, d.orders / max * 128) + "px" })),
+      h("div", { class: "chart-day" }, i % 2 === 0 || i === days.length - 1 ? dayLabel : ""));
     row.appendChild(col);
   });
   host.appendChild(row);
-  host.appendChild(h("p", { class: "muted", style: "margin:10px 0 0;font-size:12px" },
-    "▇ customer messages  ▇ orders"));
+  host.appendChild(h("p", { class: "chart-legend" },
+    h("span", {}, h("i", { class: "lg-msgs" }), "Customer messages"),
+    h("span", {}, h("i", { class: "lg-orders" }), "Orders")));
 }
 
 // ---- inbox (LazyChat-style dark workspace) ---------------------------------
@@ -498,6 +611,8 @@ VIEWS.inbox = function (host) {
   var availEl = h("span", { class: "avail-pill" },
     h("span", { class: "avail-dot" }), "AI Available");
   var topbar = h("div", { class: "inbox-topbar" },
+    h("button", { class: "dark-btn", title: "Open / close menu",
+      "aria-label": "Toggle sidebar", onclick: function () { toggleNav(); } }, "☰"),
     h("span", { class: "inbox-shop" }, (state.me.shop.name || "Inbox") + " ▾"),
     tabsEl, chanEl, availEl);
 
@@ -918,7 +1033,7 @@ VIEWS.orders = function (host) {
               .then(function () { toast("Updated"); }).catch(fail);
           } }, ["pending", "confirmed", "packed", "shipped", "delivered", "cancelled", "returned"]
             .map(function (s) { return h("option", { value: s, selected: s === o.status }, s); }));
-          tb.appendChild(h("tr", { style: o.needs_review ? "background:#fff8ec" : "",
+          tb.appendChild(h("tr", { class: o.needs_review ? "review-row" : "",
             onclick: function (e) { if (e.target.tagName !== "SELECT") orderDetail(o); } },
             h("td", {}, h("b", {}, o.number),
               o.needs_review ? h("div", {}, h("span", { class: "tag warn" }, "review")) : null),
@@ -1300,9 +1415,11 @@ VIEWS.admin = function (host) {
   }).catch(fail);
   api("GET", "/admin/overview").then(function (o) {
     var tiles = h("div", { class: "tiles" });
-    [["Shops", o.shops], ["Active", o.active_shops], ["Orders 30d", o.orders_30d],
-      ["AI replies 30d", o.ai_replies_30d]].forEach(function (d) {
-      tiles.appendChild(h("div", { class: "tile" }, h("div", { class: "k" }, d[0]),
+    [["Shops", o.shops, "shop"], ["Active", o.active_shops, "bolt"],
+      ["Orders 30d", o.orders_30d, "orders"],
+      ["AI replies 30d", o.ai_replies_30d, "spark"]].forEach(function (d) {
+      tiles.appendChild(h("div", { class: "tile" },
+        h("div", { class: "k" }, svgEl(d[2]), d[0]),
         h("div", { class: "v" }, String(d[1]))));
     });
     host.appendChild(tiles);
@@ -1319,8 +1436,16 @@ VIEWS.admin = function (host) {
       tb.appendChild(h("tr", {}, h("td", {}, s.name), h("td", {}, s.owner_email),
         h("td", {}, s.plan),
         h("td", {}, s.credits_left + " / " + s.credits_total),
-        h("td", {}, s.is_active ? "active" : "inactive"),
-        h("td", {}, h("button", { class: "btn ghost sm", onclick: function () {
+        h("td", {}, s.is_active ? h("span", { class: "tag ok" }, "active")
+          : h("span", { class: "tag bad" }, "inactive")),
+        h("td", {}, h("button", { class: "btn ghost sm", style: "margin-right:6px",
+          onclick: function () {
+            api("POST", "/admin/shops/" + s.id + "/active",
+              { is_active: !s.is_active })
+              .then(function () { toast(s.is_active ? "Shop deactivated" : "Shop activated");
+                go("admin"); }).catch(fail);
+          } }, s.is_active ? "Deactivate" : "Activate"),
+          h("button", { class: "btn ghost sm", onclick: function () {
           var amt = prompt("Add how many credits?", "1000");
           if (!amt) return;
           api("POST", "/admin/shops/" + s.id + "/credits", { amount: parseInt(amt, 10) })

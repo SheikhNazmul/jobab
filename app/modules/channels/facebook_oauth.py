@@ -28,7 +28,13 @@ from app.core.security import decrypt_secret, encrypt_secret
 log = logging.getLogger("app.channels.facebook_oauth")
 settings = get_settings()
 
-SCOPES = "pages_messaging,pages_manage_metadata,pages_show_list"
+# Messenger + Page comments + the Page's linked Instagram account (DMs and
+# comments). Advanced access for other businesses needs Meta App Review.
+SCOPES = (
+    "pages_messaging,pages_manage_metadata,pages_show_list,"
+    "pages_read_engagement,pages_manage_engagement,"
+    "instagram_basic,instagram_manage_messages,instagram_manage_comments"
+)
 STATE_TTL_SECONDS = 10 * 60
 PENDING_TTL_SECONDS = 10 * 60
 CALLBACK_PATH = "/api/channels/facebook/callback"
@@ -180,6 +186,39 @@ async def fetch_pages(code: str) -> list[dict[str, str]]:
             pages.append({"id": page_id, "name": str(item.get("name", "") or page_id),
                           "token": token})
     return pages
+
+
+async def fetch_linked_instagram(page_id: str, page_token: str) -> dict[str, str] | None:
+    """The Instagram professional account linked to a Page, if any.
+
+    Best-effort: no linked account, missing permission or a network failure
+    returns None so connecting the Page itself never fails over Instagram.
+    The Page token travels in the header, never the URL or logs.
+    """
+    try:
+        response = await http_client().get(
+            _graph(page_id),
+            params={"fields": "instagram_business_account{id,username,name}"},
+            headers={"Authorization": f"Bearer {page_token}"},
+            timeout=20,
+        )
+    except httpx.HTTPError as exc:
+        log.warning("Linked Instagram lookup failed: %s", type(exc).__name__)
+        return None
+    if response.status_code >= 300:
+        log.warning("Linked Instagram lookup rejected: HTTP %s", response.status_code)
+        return None
+    try:
+        account = response.json().get("instagram_business_account") or {}
+    except (ValueError, AttributeError):
+        return None
+    ig_id = str(account.get("id", ""))
+    if not ig_id:
+        return None
+    username = str(account.get("username", "") or "").strip().lstrip("@")
+    name = str(account.get("name", "") or "").strip()
+    return {"id": ig_id, "username": username,
+            "name": name or (f"@{username}" if username else ig_id)}
 
 
 # --- pending selection ---------------------------------------------------------

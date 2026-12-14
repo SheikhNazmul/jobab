@@ -95,6 +95,11 @@ async def connect_meta_channel(
         result = await subscribe_messenger(existing)
         if not result.get("ok"):
             log.warning("Auto Page subscribe failed for %s", external_id)
+    if type_ == ChannelType.INSTAGRAM:
+        # Same for IG DMs/comments (object=instagram webhooks).
+        result = await subscribe_instagram(existing)
+        if not result.get("ok"):
+            log.warning("Auto Instagram subscribe failed for %s", external_id)
     return existing
 
 
@@ -106,6 +111,17 @@ async def subscribe_messenger(channel: Channel) -> dict[str, Any]:
     if not token:
         return {"ok": False, "error": "This channel has no access token saved."}
     return await meta.subscribe_page(token, channel.external_id)
+
+
+async def subscribe_instagram(channel: Channel) -> dict[str, Any]:
+    """(Re)subscribes the app to this IG account's webhooks with the
+    stored Page token."""
+    from app.modules.channels.adapters import meta
+
+    token = channel_token(channel)
+    if not token:
+        return {"ok": False, "error": "This channel has no access token saved."}
+    return await meta.subscribe_instagram(token, channel.external_id)
 
 
 def rotate_widget_key(channel: Channel) -> None:

@@ -147,7 +147,30 @@ async def facebook_confirm(body: FacebookConfirmIn, request: Request,
                 target="messenger",
                 detail={"external_id": page["id"], "via": "facebook_login"},
                 ip=client_ip(request))
-    return channels.channel_public(channel)
+    # The Page's linked Instagram professional account comes along in the
+    # same click (same Page token). Best-effort: no linked IG, a lookup
+    # failure, or an IG already claimed by another shop must not undo the
+    # Messenger connection above.
+    instagram = None
+    linked = await facebook_oauth.fetch_linked_instagram(page["id"], page["token"])
+    if linked is not None:
+        try:
+            ig_channel = await channels.connect_meta_channel(
+                session, auth.shop.id, type_=ChannelType.INSTAGRAM,
+                external_id=linked["id"], name=linked["name"], token=page["token"],
+                config={"page_id": page["id"], "username": linked["username"]},
+            )
+        except AppError as exc:
+            log.warning("Linked Instagram not connected for page %s: %s",
+                        page["id"], exc.code)
+        else:
+            instagram = channels.channel_public(ig_channel)
+            await audit(session, "channel.connected", shop_id=auth.shop.id,
+                        user_id=auth.user.id, target="instagram",
+                        detail={"external_id": linked["id"], "via": "facebook_login",
+                                "page_id": page["id"]},
+                        ip=client_ip(request))
+    return {**channels.channel_public(channel), "instagram": instagram}
 
 
 @router.post("/{channel_id}/meta-subscribe")

@@ -65,7 +65,11 @@ def test_start_url_has_scopes_and_exact_redirect() -> None:
     assert parts.path == "/v26.0/dialog/oauth"
     query = parse_qs(parts.query)
     assert query["client_id"] == ["1234567890"]
-    assert query["scope"] == ["pages_messaging,pages_manage_metadata,pages_show_list"]
+    assert query["scope"] == [
+        "pages_messaging,pages_manage_metadata,pages_show_list,"
+        "pages_read_engagement,pages_manage_engagement,"
+        "instagram_basic,instagram_manage_messages,instagram_manage_comments"
+    ]
     assert query["redirect_uri"] == [fb.redirect_uri()]
     assert fb.read_state(query["state"][0])["shop"] == str(SHOP)
 
@@ -142,6 +146,75 @@ async def test_fetch_pages_network_failure_is_friendly() -> None:
     with pytest.raises(AppError) as exc:
         await fb.fetch_pages("the-code")
     assert exc.value.code == "facebook_unreachable"
+
+
+async def test_fetch_linked_instagram() -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/111")
+        assert "page-token" not in str(request.url)
+        assert request.headers["Authorization"] == "Bearer page-token"
+        assert "instagram_business_account" in request.url.params["fields"]
+        return httpx.Response(200, json={"id": "111", "instagram_business_account": {
+            "id": "ig9", "username": "chinabazar", "name": "China Bazar"}})
+
+    set_transport(httpx.MockTransport(handler))
+    assert await fb.fetch_linked_instagram("111", "page-token") == {
+        "id": "ig9", "username": "chinabazar", "name": "China Bazar"}
+
+
+async def test_fetch_linked_instagram_none_when_unlinked_or_rejected() -> None:
+    async def unlinked(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"id": "111"})
+
+    set_transport(httpx.MockTransport(unlinked))
+    assert await fb.fetch_linked_instagram("111", "page-token") is None
+
+    async def rejected(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"error": {"message": "no permission"}})
+
+    set_transport(httpx.MockTransport(rejected))
+    assert await fb.fetch_linked_instagram("111", "page-token") is None
+
+    async def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down", request=request)
+
+    set_transport(httpx.MockTransport(down))
+    assert await fb.fetch_linked_instagram("111", "page-token") is None
+
+
+def test_instagram_webhook_dm_and_comment_parse() -> None:
+    """object=instagram: DMs arrive as entry.messaging, comments as changes;
+    both key on the IG account id the confirm flow stores as external_id."""
+    from app.modules.channels.adapters.meta import parse_comments, parse_messages
+    from app.modules.channels.models import ChannelType
+
+    dm = {"object": "instagram", "entry": [{"id": "ig9", "messaging": [{
+        "sender": {"id": "u2"}, "recipient": {"id": "ig9"}, "timestamp": 1,
+        "message": {"mid": "m1", "text": "dam koto?"}}]}]}
+    [msg] = parse_messages(ChannelType.INSTAGRAM, dm)
+    assert (msg.channel_external_id, msg.sender_id, msg.text) == \
+        ("ig9", "u2", "dam koto?")
+
+    comment = {"object": "instagram", "entry": [{"id": "ig9", "changes": [{
+        "field": "comments", "value": {"id": "c1", "text": "price?",
+        "media": {"id": "media1"}, "from": {"id": "u2", "username": "rahim"}}}]}]}
+    [c] = parse_comments(comment)
+    assert (c.channel_external_id, c.comment_id) == ("ig9", "c1")
+
+
+async def test_subscribe_instagram_fields() -> None:
+    from app.modules.channels.adapters import meta
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/ig9/subscribed_apps")
+        assert request.url.params["subscribed_fields"] == "messages,comments"
+        assert request.headers["Authorization"] == "Bearer page-token"
+        assert "page-token" not in str(request.url)
+        return httpx.Response(200, json={"success": True})
+
+    set_transport(httpx.MockTransport(handler))
+    result = await meta.subscribe_instagram("page-token", "ig9")
+    assert result["ok"] is True
 
 
 async def _get(path: str) -> httpx.Response:

@@ -1114,7 +1114,8 @@ VIEWS.channels = function (host) {
   var fbCard = h("div", { class: "card" }, h("h3", {}, "Facebook Page"),
     h("div", { class: "body" },
       h("p", { class: "muted" }, "Connect your Page in one click — log in with " +
-        "Facebook, pick your Page, and Jobab starts answering its Messenger."),
+        "Facebook, pick your Page, and Jobab starts answering its Messenger " +
+        "and the Instagram account linked to it."),
       h("button", { class: "btn", style: "font-size:16px;padding:12px 22px",
         onclick: function (e) {
           e.target.disabled = true; e.target.textContent = "Opening Facebook…";
@@ -1224,9 +1225,11 @@ VIEWS.channels = function (host) {
           onclick: function (e) {
             e.target.disabled = true; e.target.textContent = "Connecting…";
             api("POST", "/channels/facebook/confirm",
-              { pending_id: pendingId, page_id: p.id }).then(function () {
+              { pending_id: pendingId, page_id: p.id }).then(function (r) {
               document.querySelector(".modal-bg").remove();
-              toast("Facebook Page connected ✓"); load();
+              toast(r.instagram
+                ? "Facebook Page + Instagram (" + r.instagram.name + ") connected ✓"
+                : "Facebook Page connected ✓"); load();
             }).catch(function (err) {
               e.target.disabled = false; e.target.textContent = p.name; fail(err);
             });

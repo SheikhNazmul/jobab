@@ -154,6 +154,32 @@ async def subscribe_page(token: str, page_id: str) -> dict[str, Any]:
     return result
 
 
+IG_SUBSCRIBED_FIELDS = "messages,comments"
+
+
+async def subscribe_instagram(token: str, ig_id: str) -> dict[str, Any]:
+    """Subscribes this app to the IG account's DM/comment webhooks
+    (object=instagram) using the Page token. Best-effort, token never logged."""
+    result: dict[str, Any] = {"ig_id": ig_id, "fields": IG_SUBSCRIBED_FIELDS}
+    try:
+        posted = await http_client().post(
+            _graph(f"{ig_id}/subscribed_apps"),
+            params={"subscribed_fields": IG_SUBSCRIBED_FIELDS},
+            headers=_auth(token), timeout=20,
+        )
+        result["subscribe"] = _graph_json(posted)
+        result["ok"] = posted.status_code < 300 and bool(
+            result["subscribe"].get("success", True))
+    except httpx.HTTPError as exc:
+        log.warning("Instagram subscribe failed: %s", type(exc).__name__)
+        result["ok"] = False
+        result["error"] = "Could not reach Meta. Try again."
+    if not result.get("ok"):
+        log.warning("Instagram subscribe rejected for %s: %s", ig_id,
+                    str(result.get("subscribe"))[:200])
+    return result
+
+
 def _graph_json(response: httpx.Response) -> dict[str, Any]:
     try:
         data = response.json()

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
 <title>Jobab: your shop answers every message and takes the order</title>
 <meta name="description" content="Jobab is an AI sales assistant for online shops. It answers Messenger, Instagram, WhatsApp and website chat in Bangla and English, quotes from your own catalogue, and takes orders. Day and night." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -60,9 +61,8 @@
   header.stuck { border-color: var(--line); }
   nav { display: flex; align-items: center; gap: 18px; padding: 15px 0; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; }
-  .brand .mark { width: 34px; height: 34px; border-radius: 10px; background: var(--green); color: #fff;
-    display: grid; place-items: center; }
-  .brand .mark svg { width: 20px; height: 20px; }
+  .brand .mark { width: 34px; height: 34px; border-radius: 10px; display: block; }
+  footer .brand .mark { width: 28px; height: 28px; }
   nav .sp { flex: 1; }
   nav .links { display: flex; gap: 26px; font-size: 14.5px; color: var(--muted); }
   nav .links a:hover { color: var(--ink); }
@@ -210,7 +210,7 @@
 
 <header id="hdr">
   <div class="wrap"><nav>
-    <div class="brand"><span class="mark"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3C7 3 3 6.6 3 11c0 2 .9 3.9 2.4 5.3L4 21l5-1.6c1 .3 2 .5 3 .5 5 0 9-3.6 9-8s-4-8-9-8Z" fill="currentColor"/></svg></span>Jobab</div>
+    <div class="brand"><img class="mark" src="/assets/logo.svg" alt="Jobab" />Jobab</div>
     <span class="sp"></span>
     <div class="links">
       <a href="#how">How it works</a>
@@ -368,7 +368,7 @@
 
 <footer>
   <div class="wrap row">
-    <div class="brand" style="font-size:17px"><span class="mark" style="width:28px;height:28px"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3C7 3 3 6.6 3 11c0 2 .9 3.9 2.4 5.3L4 21l5-1.6c1 .3 2 .5 3 .5 5 0 9-3.6 9-8s-4-8-9-8Z" fill="currentColor"/></svg></span>Jobab</div>
+    <div class="brand" style="font-size:17px"><img class="mark" src="/assets/logo.svg" alt="Jobab" />Jobab</div>
     <span class="sp"></span>
     <span>An AI sales assistant for social commerce. Built in Dhaka.</span>
   </div>

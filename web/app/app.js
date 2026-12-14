@@ -122,7 +122,7 @@ else api("GET", "/auth/me").then(enterApp)
 function renderApproval(me) {
   var rejected = me.approval_status === "rejected";
   var card = h("div", { class: "auth-card" },
-    h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }), "Jobab"),
+    h("div", { class: "brandmark" }, h("img", { class: "logo", src: "/assets/logo.svg", alt: "Jobab" }), "Jobab"),
     h("h1", {}, rejected ? "Account not approved" : "Waiting for approval"),
     h("p", { class: "sub" }, rejected
       ? "Your account was not approved by the Jobab owner. Please contact the Jobab team."
@@ -166,7 +166,7 @@ function renderLogin(signup) {
       .catch(function (err) { errEl.textContent = err.message || "Could not sign in."; });
   }
   var form = h("form", { onsubmit: submit },
-    h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }), "Jobab"),
+    h("div", { class: "brandmark" }, h("img", { class: "logo", src: "/assets/logo.svg", alt: "Jobab" }), "Jobab"),
     h("h1", {}, signup ? "Create your shop" : "Welcome back"),
     h("p", { class: "sub" }, signup ? "Start your free trial." : "Sign in to your dashboard."),
     signup && field("Your name", h("input", { name: "name", required: true })),
@@ -205,7 +205,7 @@ function renderForgot() {
         .then(function (r) { errEl.style.color = "#34d399"; errEl.textContent = r.message; })
         .catch(function (err) { errEl.textContent = err.message || "Could not send the link."; });
     } },
-    h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }), "Jobab"),
+    h("div", { class: "brandmark" }, h("img", { class: "logo", src: "/assets/logo.svg", alt: "Jobab" }), "Jobab"),
     h("h1", {}, "Forgot password"),
     h("p", { class: "sub" }, "We will email you a reset link (valid 1 hour)."),
     field("Email", h("input", { name: "email", type: "email", required: true })),
@@ -232,7 +232,7 @@ function renderReset(token) {
         })
         .catch(function (err) { errEl.textContent = err.message || "Reset failed."; });
     } },
-    h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }), "Jobab"),
+    h("div", { class: "brandmark" }, h("img", { class: "logo", src: "/assets/logo.svg", alt: "Jobab" }), "Jobab"),
     h("h1", {}, "Choose a new password"),
     h("p", { class: "sub" }, "At least 10 characters."),
     field("New password", h("input", { name: "pw", type: "password", required: true, minlength: 10 })),
@@ -267,7 +267,7 @@ function renderTwoFactor() {
         .then(function (me) { history.replaceState(null, "", "/app"); enterApp(me); })
         .catch(function (err) { errEl.textContent = err.message || "That code is incorrect."; });
     } },
-    h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }), "Jobab"),
+    h("div", { class: "brandmark" }, h("img", { class: "logo", src: "/assets/logo.svg", alt: "Jobab" }), "Jobab"),
     h("h1", {}, "Two-factor code"),
     h("p", { class: "sub" }, "Enter the 6-digit code from your authenticator app, or a recovery code."),
     field("Code", h("input", { name: "code", required: true, autocomplete: "one-time-code",
@@ -395,7 +395,7 @@ function renderShell() {
        svgEl("logout"), "Sign out")]);
   var shell = h("div", { class: "shell" },
     h("aside", { class: "side" },
-      h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }),
+      h("div", { class: "brandmark" }, h("img", { class: "logo", src: "/assets/logo.svg", alt: "Jobab" }),
         h("span", { class: "brand-name" }, "Jobab")),
       nav,
       h("div", { class: "who" },

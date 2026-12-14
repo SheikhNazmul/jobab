@@ -67,10 +67,8 @@
   }
 
   function bubbleIcon() {
-    return '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" ' +
-      'style="margin:auto" xmlns="http://www.w3.org/2000/svg"><path d="M12 3C7 3 ' +
-      '3 6.6 3 11c0 2.1.9 4 2.5 5.4L4 21l5-1.6c1 .3 2 .5 3 .5 5 0 9-3.6 9-8s-4-8-9-8Z" ' +
-      'fill="currentColor"/></svg>';
+    return '<img src="' + origin + '/assets/logo.svg" alt="Jobab" ' +
+      'style="width:44px;height:44px;border-radius:12px;display:block;margin:auto" />';
   }
   function closeIcon() {
     return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" ' +

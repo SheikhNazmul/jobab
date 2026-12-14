@@ -10,7 +10,7 @@ import uuid
 
 from app.core.events import bus
 from app.db.session import SessionLocal
-from app.modules.channels.adapters import meta, whatsapp
+from app.modules.channels.adapters import meta, waha, whatsapp
 from app.modules.channels.models import ChannelType
 from app.modules.inbox.models import Message
 
@@ -36,6 +36,10 @@ async def deliver_reply(
             result_id, ok, error = res.external_id, res.ok, res.error
         elif channel_type == ChannelType.WHATSAPP:
             res = await whatsapp.send_text(token, channel_external_id, recipient, message.text)
+            result_id, ok, error = res.external_id, res.ok, res.error
+        elif channel_type == ChannelType.WHATSAPP_DEMO:
+            # channel_external_id is the WAHA session name; key stays in env.
+            res = await waha.send_text(channel_external_id, recipient, message.text)
             result_id, ok, error = res.external_id, res.ok, res.error
         else:
             result_id, ok, error = "", False, "unknown_channel"

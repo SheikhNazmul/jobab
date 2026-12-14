@@ -6,7 +6,7 @@ from typing import Literal
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
@@ -171,6 +171,60 @@ async def facebook_confirm(body: FacebookConfirmIn, request: Request,
                                 "page_id": page["id"]},
                         ip=client_ip(request))
     return {**channels.channel_public(channel), "instagram": instagram}
+
+
+class WahaConnectIn(BaseModel):
+    name: str = Field(default="WhatsApp (WAHA demo)", max_length=160)
+    session: str = Field(default="", max_length=80)
+
+
+@router.get("/waha/status")
+async def waha_status(auth: OwnerDep):
+    """WAHA demo state for the Channels card (no key ever returned)."""
+    from app.modules.channels.adapters import waha
+
+    status = await waha.session_status(settings.WAHA_SESSION)
+    return {**status, "session": settings.WAHA_SESSION,
+            "webhook_url": f"{settings.base_url}/webhooks/waha"}
+
+
+@router.post("/waha/start")
+async def waha_start(auth: OwnerDep):
+    from app.modules.channels.adapters import waha
+
+    return await waha.start_session(settings.WAHA_SESSION)
+
+
+@router.get("/waha/qr")
+async def waha_qr(auth: OwnerDep):
+    """QR image proxy: owner-only, no-store, WAHA key never reaches browser."""
+    from app.modules.channels.adapters import waha
+
+    got = await waha.fetch_qr(settings.WAHA_SESSION)
+    if got is None:
+        raise NotFound("No QR right now — session may already be connected. "
+                       "Start the session, then refresh.")
+    content, content_type = got
+    return Response(content=content, media_type=content_type,
+                    headers={"Cache-Control": "no-store"})
+
+
+@router.post("/whatsapp-demo", status_code=201)
+async def connect_waha(
+    body: WahaConnectIn, request: Request, auth: OwnerDep, session: SessionDep
+):
+    """Connect the WAHA demo session to this shop. The WAHA API key stays in
+    server env; the channel only records the session name."""
+    session_name = (body.session or settings.WAHA_SESSION or "default").strip()
+    channel = await channels.connect_meta_channel(
+        session, auth.shop.id, type_=ChannelType.WHATSAPP_DEMO,
+        external_id=session_name, name=body.name or "WhatsApp (WAHA demo)",
+        token="",
+    )
+    await audit(session, "channel.connected", shop_id=auth.shop.id,
+                user_id=auth.user.id, target="whatsapp-demo",
+                detail={"external_id": session_name}, ip=client_ip(request))
+    return channels.channel_public(channel)
 
 
 @router.post("/{channel_id}/meta-subscribe")

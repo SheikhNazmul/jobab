@@ -14,6 +14,7 @@ class ChannelType(enum.StrEnum):
     MESSENGER = "messenger"
     INSTAGRAM = "instagram"
     WHATSAPP = "whatsapp"
+    WHATSAPP_DEMO = "whatsapp-demo"  # WAHA (WhatsApp Web) demo, not official API
 
 
 class Channel(Base, TimeStampMixin):

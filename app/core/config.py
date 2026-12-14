@@ -104,6 +104,11 @@ class Settings(BaseSettings):
     META_GRAPH_BASE: str = "https://graph.facebook.com"
     META_IG_GRAPH_BASE: str = "https://graph.instagram.com"
 
+    # --- WAHA WhatsApp demo (unofficial WhatsApp Web bridge, demo only) -----
+    WAHA_BASE_URL: str = ""
+    WAHA_API_KEY: SecretStr = SecretStr("")
+    WAHA_SESSION: str = "default"
+
     # --- behaviour ----------------------------------------------------------------
     # Wait this long for a customer to finish a burst of short messages before
     # the AI answers them together.

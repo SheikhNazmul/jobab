@@ -547,9 +547,10 @@ VIEWS.inbox = function (host) {
     ["unreplied", "Unreplied"], ["tickets", "Tickets"],
     ["resolved", "Resolved"], ["archived", "Archived"]];
   var CHANS = [["", "All channels"], ["messenger", "Facebook"],
-    ["instagram", "Instagram"], ["whatsapp", "WhatsApp"], ["webchat", "Web"]];
+    ["instagram", "Instagram"], ["whatsapp", "WhatsApp"],
+    ["whatsapp-demo", "WhatsApp Demo"], ["webchat", "Web"]];
   var CHAN_LABEL = { messenger: "Facebook", instagram: "Instagram",
-    whatsapp: "WhatsApp", webchat: "Website" };
+    whatsapp: "WhatsApp", "whatsapp-demo": "WhatsApp Demo", webchat: "Website" };
   var inbox = { active: null, filter: "all", channel: "", q: "", convos: [],
     counts: {}, team: [], convo: null, panel: null };
   window.__inbox = inbox;
@@ -1139,6 +1140,65 @@ VIEWS.channels = function (host) {
         "See the setup guide for how to get it."),
       metaForm()));
   host.appendChild(connect);
+  var wahaBody = h("div", { class: "body" },
+    h("p", { class: "muted" },
+      "Demo only: WAHA (WhatsApp Web bridge) দিয়ে spare number link করে " +
+      "WhatsApp chat এই inbox-এ আনুন। Main/business number ব্যবহার করবেন না — " +
+      "WhatsApp number restrict করতে পারে।"),
+    h("ol", { class: "muted", style: "margin:8px 0 8px 18px;line-height:1.7" },
+      h("li", {}, "Server-এ WAHA Docker চালান, env-এ WAHA_BASE_URL / WAHA_API_KEY / WAHA_SESSION বসান"),
+      h("li", {}, "নিচে Start session চেপে spare number-এর WhatsApp দিয়ে এই QR scan করুন (WhatsApp → Linked devices → Link a device)"),
+      h("li", {}, "WAHA webhook URL হিসেবে নিচের ঠিকানা দিন, event: message, header X-Api-Key = WAHA_API_KEY"),
+      h("li", {}, "তারপর এখানে Connect চাপুন — customer message এলে AI reply যাবে")),
+    h("p", { class: "muted", id: "waha-status" }, "WAHA status দেখা হচ্ছে…"),
+    h("div", { id: "waha-qr-box", style: "margin:10px 0" },
+      h("img", { id: "waha-qr", alt: "WhatsApp QR code",
+        style: "width:220px;height:220px;background:#fff;border-radius:12px;padding:8px;display:none" }),
+      h("p", { class: "muted", id: "waha-qr-note" },
+        "QR এখানেই আসবে — spare number দিয়ে scan করুন।")),
+    h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" },
+      h("button", { class: "btn ghost", onclick: function (e) {
+        e.target.disabled = true;
+        api("POST", "/channels/waha/start", {}).then(function () {
+          toast("WAHA session start হচ্ছে — QR refresh করুন"); wahaRefresh();
+        }).catch(fail).finally(function () { e.target.disabled = false; });
+      } }, "Start session"),
+      h("button", { class: "btn ghost", onclick: function () { wahaRefresh(); } },
+        "Refresh QR / status")),
+    h("button", { class: "btn", onclick: function (e) {
+      e.target.disabled = true;
+      api("POST", "/channels/whatsapp-demo", {}).then(function () {
+        toast("WhatsApp (WAHA demo) connected ✓"); load();
+      }).catch(fail).finally(function () { e.target.disabled = false; });
+    } }, "Connect WhatsApp (WAHA demo)"));
+  host.appendChild(h("div", { class: "card" },
+    h("h3", {}, "WhatsApp (WAHA demo)"), wahaBody));
+  function wahaRefresh() {
+    api("GET", "/channels/waha/status").then(function (r) {
+      var el = document.getElementById("waha-status");
+      var img = document.getElementById("waha-qr");
+      var note = document.getElementById("waha-qr-note");
+      if (el) el.textContent = "Webhook URL: " + r.webhook_url +
+        " · Session: " + r.session + " · Status: " + r.status +
+        (r.me ? " · Number: " + r.me : "");
+      var working = String(r.status).toUpperCase() === "WORKING";
+      if (img) {
+        if (working) { img.style.display = "none"; }
+        else {
+          img.style.display = "block";
+          img.src = "/api/channels/waha/qr?t=" + Date.now();
+          img.onerror = function () { img.style.display = "none";
+            if (note) note.textContent =
+              "QR এখনো তৈরি হয়নি — Start session চেপে কয়েক সেকেন্ড পর Refresh করুন।"; };
+          img.onload = function () { if (note) note.textContent =
+            "Spare number-এর WhatsApp → Linked devices দিয়ে এই QR scan করুন।"; };
+        }
+      }
+      if (working && note) note.textContent =
+        "✅ WhatsApp connected — এখন Connect চাপলেই AI reply চালু।";
+    }).catch(function () {});
+  }
+  wahaRefresh();
   function load() {
     api("GET", "/channels").then(function (r) {
       var host2 = clear(document.getElementById("chlist"));

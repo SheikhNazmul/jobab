@@ -72,7 +72,7 @@ async def list_conversations(
     session: SessionDep,
     filter: Literal["all", "open", "closed", "needs_human", "unread",
                     "unreplied", "orders", "tickets", "resolved", "archived"] = "all",
-    channel: Literal["", "messenger", "instagram", "whatsapp", "webchat"] = "",
+    channel: Literal["", "messenger", "instagram", "whatsapp", "whatsapp-demo", "webchat"] = "",
     q: str = Query(default="", max_length=120),
     limit: int = Query(default=40, ge=1, le=100),
 ):

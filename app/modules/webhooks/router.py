@@ -54,3 +54,25 @@ async def receive(request: Request, session: SessionDep) -> Response:
     if object_type in KNOWN_OBJECTS:
         await store_event(session, object_type, raw)
     return Response(status_code=200)
+
+
+@router.post("/waha")
+async def receive_waha(request: Request, session: SessionDep) -> Response:
+    """WAHA demo events. WAHA is told to send our WAHA_API_KEY as an
+    X-Api-Key custom header; when a key is configured it is required, so
+    strangers cannot inject messages (and spend credits) here."""
+    expected = settings.WAHA_API_KEY.get_secret_value()
+    if expected and not constant_time_equals(
+            request.headers.get("X-Api-Key", ""), expected):
+        log.warning("Rejected WAHA webhook with bad or missing API key")
+        return Response(status_code=403)
+    raw = await request.body()
+    import json
+
+    try:
+        event = json.loads(raw).get("event", "")
+    except (json.JSONDecodeError, AttributeError):
+        return Response(status_code=200)
+    if event == "message":
+        await store_event(session, "waha", raw)
+    return Response(status_code=200)

@@ -22,7 +22,7 @@ from app.db.session import SessionLocal
 from app.modules.automation.models import EventStatus, WebhookEvent
 from app.modules.channels import ingest as ingest_service
 from app.modules.channels import service as channels
-from app.modules.channels.adapters import meta, whatsapp
+from app.modules.channels.adapters import meta, waha, whatsapp
 from app.modules.channels.adapters.base import InboundComment
 from app.modules.channels.models import ChannelType
 from app.modules.crm.models import CommentLog
@@ -35,6 +35,7 @@ _OBJECT_TO_TYPE = {
     "page": ChannelType.MESSENGER,
     "instagram": ChannelType.INSTAGRAM,
     "whatsapp_business_account": ChannelType.WHATSAPP,
+    "waha": ChannelType.WHATSAPP_DEMO,
 }
 
 
@@ -102,7 +103,10 @@ async def _process(payload: dict[str, Any]) -> None:
     if channel_type is None:
         return
 
-    if channel_type == ChannelType.WHATSAPP:
+    if channel_type == ChannelType.WHATSAPP_DEMO:
+        inbound = waha.parse_event(body)
+        statuses = []
+    elif channel_type == ChannelType.WHATSAPP:
         inbound = whatsapp.parse_messages(body)
         statuses = whatsapp.parse_statuses(body)
     else:

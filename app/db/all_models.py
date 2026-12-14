@@ -8,4 +8,4 @@ from app.modules.inbox.models import Contact, Conversation, Message  # noqa: F40
 from app.modules.orders.models import Order, OrderQuote  # noqa: F401
 from app.modules.public.models import DemoRequest  # noqa: F401
 from app.modules.shops.models import AuditLog, Membership, Shop  # noqa: F401
-from app.modules.users.models import User, UserSession  # noqa: F401
+from app.modules.users.models import PasswordResetToken, User, UserSession  # noqa: F401

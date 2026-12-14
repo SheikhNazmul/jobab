@@ -49,6 +49,17 @@ class Settings(BaseSettings):
     TRIAL_CREDITS: int = 300
     TRIAL_DAYS: int = 14
     SESSION_DAYS: int = 14
+    # "Continue with Google" (OIDC). Both must be set for the button to show.
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: SecretStr = SecretStr("")
+    # Password-reset email. Without SMTP_HOST the reset link is only written
+    # to the server log (never returned by the API).
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: SecretStr = SecretStr("")
+    SMTP_FROM: str = ""  # defaults to SMTP_USER
+    SMTP_TLS: bool = True  # STARTTLS
 
     # --- AI ---------------------------------------------------------------------
     AI_ENABLED: bool = True  # platform-wide switch; off = no AI replies anywhere
@@ -147,6 +158,14 @@ class Settings(BaseSettings):
     @property
     def stt_configured(self) -> bool:
         return bool(self.STT_MODEL and (self.STT_BASE_URL or self.LLM_BASE_URL))
+
+    @property
+    def google_configured(self) -> bool:
+        return bool(self.GOOGLE_CLIENT_ID and self.GOOGLE_CLIENT_SECRET.get_secret_value())
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.SMTP_HOST and (self.SMTP_FROM or self.SMTP_USER))
 
     @property
     def meta_configured(self) -> bool:

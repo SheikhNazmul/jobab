@@ -51,7 +51,9 @@ var app = document.getElementById("app");
 var state = { me: null, view: "overview", stream: null, counts: {} };
 
 // ---- boot ------------------------------------------------------------------
-api("GET", "/auth/me").then(function (me) { state.me = me; renderShell(); })
+var bootParams = new URLSearchParams(location.search);
+if (bootParams.get("reset_token")) renderReset(bootParams.get("reset_token"));
+else api("GET", "/auth/me").then(function (me) { state.me = me; renderShell(); })
   .catch(function () { renderLogin(); });
 
 // ---- login -----------------------------------------------------------------
@@ -80,11 +82,85 @@ function renderLogin(signup) {
       minlength: signup ? 10 : 1 })),
     h("button", { class: "btn block", type: "submit" }, signup ? "Create shop" : "Sign in"),
     errEl,
+    h("div", { id: "google-slot" }),
+    !signup && h("p", { style: "text-align:center;margin:10px 0 0" },
+      h("button", { class: "link", type: "button",
+        onclick: renderForgot }, "Forgot password?")),
     h("p", { style: "text-align:center;margin:14px 0 0" },
       h("button", { class: "link", type: "button",
         onclick: function () { renderLogin(!signup); } },
         signup ? "Already have an account? Sign in" : "New here? Create a shop")));
   clear(app).appendChild(h("div", { class: "auth" }, h("div", { class: "auth-card" }, form)));
+  // "Continue with Google" only when the server has it configured.
+  api("GET", "/auth/google/config").then(function (r) {
+    var slot = document.getElementById("google-slot");
+    if (r.enabled && slot) slot.appendChild(
+      h("a", { class: "btn ghost block", style: "margin-top:10px;text-align:center;display:block",
+        href: "/api/auth/google/start" }, "Continue with Google"));
+  }).catch(function () {});
+  var gerr = new URLSearchParams(location.search).get("google_error");
+  if (gerr) errEl.textContent = "Google sign-in did not work. Try again or use email.";
+}
+function renderForgot() {
+  var errEl = h("p", { class: "err" });
+  var form = h("form", { onsubmit: function (e) {
+      e.preventDefault(); errEl.textContent = "";
+      api("POST", "/auth/forgot-password", { email: e.target.email.value })
+        .then(function (r) { errEl.style.color = "green"; errEl.textContent = r.message; })
+        .catch(function (err) { errEl.textContent = err.message || "Could not send the link."; });
+    } },
+    h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }), "Jobab"),
+    h("h1", {}, "Forgot password"),
+    h("p", { class: "sub" }, "We will email you a reset link (valid 1 hour)."),
+    field("Email", h("input", { name: "email", type: "email", required: true })),
+    h("button", { class: "btn block", type: "submit" }, "Send reset link"),
+    errEl,
+    h("p", { style: "text-align:center;margin:14px 0 0" },
+      h("button", { class: "link", type: "button",
+        onclick: function () { renderLogin(false); } }, "Back to sign in")));
+  clear(app).appendChild(h("div", { class: "auth" }, h("div", { class: "auth-card" }, form)));
+}
+function renderReset(token) {
+  var errEl = h("p", { class: "err" });
+  var form = h("form", { onsubmit: function (e) {
+      e.preventDefault(); errEl.textContent = "";
+      if (e.target.pw.value !== e.target.pw2.value) {
+        errEl.textContent = "Passwords do not match."; return;
+      }
+      api("POST", "/auth/reset-password",
+          { token: token, new_password: e.target.pw.value })
+        .then(function () {
+          history.replaceState(null, "", "/app");
+          toast("Password changed. Sign in with the new password.");
+          renderLogin(false);
+        })
+        .catch(function (err) { errEl.textContent = err.message || "Reset failed."; });
+    } },
+    h("div", { class: "brandmark" }, h("span", { class: "logo", text: "J" }), "Jobab"),
+    h("h1", {}, "Choose a new password"),
+    h("p", { class: "sub" }, "At least 10 characters."),
+    field("New password", h("input", { name: "pw", type: "password", required: true, minlength: 10 })),
+    field("Repeat new password", h("input", { name: "pw2", type: "password", required: true, minlength: 10 })),
+    h("button", { class: "btn block", type: "submit" }, "Set new password"),
+    errEl);
+  clear(app).appendChild(h("div", { class: "auth" }, h("div", { class: "auth-card" }, form)));
+}
+function changePasswordCard() {
+  var cur = h("input", { type: "password", required: true, autocomplete: "current-password" });
+  var nxt = h("input", { type: "password", required: true, minlength: 10, autocomplete: "new-password" });
+  var form = h("form", { onsubmit: function (e) {
+      e.preventDefault();
+      api("POST", "/auth/password",
+          { current_password: cur.value, new_password: nxt.value })
+        .then(function () { cur.value = ""; nxt.value = "";
+          toast("Password changed. Other browsers were signed out."); })
+        .catch(fail);
+    } },
+    field("Current password", cur),
+    field("New password (at least 10 characters)", nxt),
+    h("button", { class: "btn ghost", type: "submit" }, "Change password"));
+  return h("div", { class: "card" }, h("h3", {}, "Password"),
+    h("div", { class: "body" }, form));
 }
 function field(label, input) {
   return h("div", { class: "field" }, h("label", {}, label), input);
@@ -994,6 +1070,7 @@ VIEWS.settings = function (host) {
         field("Follow-up text", f.fuText = h("input", { value: s.followup.text })))),
       h("button", { class: "btn", type: "submit", style: "margin-top:4px" }, "Save settings"));
     host.appendChild(form);
+    host.appendChild(changePasswordCard());
 
     function save(e) {
       e.preventDefault();

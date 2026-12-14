@@ -9,7 +9,7 @@ from app.core.config import get_settings
 from app.core.security import hash_password, new_token, token_hash, verify_password
 from app.core.utils import clean_text, client_ip, utcnow
 from app.modules.shops.models import Membership
-from app.modules.users.models import User, UserSession
+from app.modules.users.models import PasswordResetToken, User, UserSession
 
 settings = get_settings()
 
@@ -98,3 +98,45 @@ async def end_other_sessions(
     if keep_hash:
         stmt = stmt.where(UserSession.token_hash != keep_hash)
     await session.execute(stmt)
+
+
+RESET_TTL = timedelta(hours=1)
+
+
+async def create_reset_token(session: AsyncSession, user: User) -> str:
+    """New forgot-password token; older unused ones stop working."""
+    await session.execute(
+        delete(PasswordResetToken).where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+        )
+    )
+    token = new_token()
+    session.add(PasswordResetToken(
+        token_hash=token_hash(token), user_id=user.id,
+        expires_at=utcnow() + RESET_TTL,
+    ))
+    await session.flush()
+    return token
+
+
+async def consume_reset_token(session: AsyncSession, token: str) -> User | None:
+    """Marks the token used and returns its user, or None if the token is
+    unknown, expired or already used (one answer for every failure)."""
+    row = await session.scalar(
+        select(PasswordResetToken).where(
+            PasswordResetToken.token_hash == token_hash(token))
+    )
+    if row is None or row.used_at is not None or row.expires_at <= utcnow():
+        return None
+    user = await session.get(User, row.user_id)
+    if user is None or not user.is_active:
+        return None
+    row.used_at = utcnow()
+    await session.execute(
+        delete(PasswordResetToken).where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.token_hash != row.token_hash,
+        )
+    )
+    return user

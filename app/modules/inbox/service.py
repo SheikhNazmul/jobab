@@ -192,6 +192,7 @@ def conversation_dict(convo: Conversation, contact: Contact, channel: Channel) -
         "contact": {
             "id": str(contact.id),
             "name": contact.name or "Customer",
+            "profile_pic": contact.profile_pic or "",
             "phone": contact.phone,
             "address": contact.address,
         },

@@ -562,10 +562,13 @@ VIEWS.inbox = function (host) {
       h("div", { class: "empty-title" }, title),
       sub ? h("div", { class: "empty-sub" }, sub) : null);
   }
-  function avatar(name, chanType, sm) {
+  function avatar(name, chanType, sm, pic) {
     var initial = (name || "?").trim().charAt(0).toUpperCase() || "?";
-    var wrap = h("span", { class: "avatar-wrap" },
-      h("span", { class: "avatar" + (sm ? " sm" : ""), "aria-hidden": "true" }, initial));
+    var face = pic
+      ? h("img", { class: "avatar" + (sm ? " sm" : ""), src: pic, alt: "",
+          loading: "lazy", referrerpolicy: "no-referrer" })
+      : h("span", { class: "avatar" + (sm ? " sm" : ""), "aria-hidden": "true" }, initial);
+    var wrap = h("span", { class: "avatar-wrap" }, face);
     if (chanType) wrap.appendChild(h("span",
       { class: "chan-dot chan-" + chanType, title: CHAN_LABEL[chanType] || chanType },
       (CHAN_LABEL[chanType] || "?").charAt(0)));
@@ -678,7 +681,7 @@ VIEWS.inbox = function (host) {
         assigned ? "@" + assigned : "No agent assigned"].filter(Boolean).join(" · ");
       var el = h("div", { class: "convo" + (inbox.active === c.id ? " active" : ""),
         onclick: function () { openThread(c.id); } },
-        avatar(c.contact.name, c.channel.type),
+        avatar(c.contact.name, c.channel.type, false, c.contact.profile_pic),
         h("div", { class: "convo-main" },
           h("div", { class: "row1" },
             h("span", { class: "name" }, c.contact.name),
@@ -751,7 +754,7 @@ VIEWS.inbox = function (host) {
     }
     clear(threadEl);
     threadEl.appendChild(h("div", { class: "thread-head" }, backBtn,
-      avatar(convo.contact.name, convo.channel.type, true),
+      avatar(convo.contact.name, convo.channel.type, true, convo.contact.profile_pic),
       h("div", { class: "who" },
         h("div", { class: "name" }, convo.contact.name),
         h("div", { class: "assign-row" }, "👤", assignSel,

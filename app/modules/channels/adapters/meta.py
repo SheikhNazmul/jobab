@@ -164,16 +164,51 @@ def _graph_json(response: httpx.Response) -> dict[str, Any]:
     return {"status": response.status_code, "data": data}
 
 
-async def fetch_profile_name(token: str, user_id: str) -> str:
+async def fetch_profile(
+    token: str, user_id: str, channel_type: ChannelType = ChannelType.MESSENGER
+) -> dict[str, str]:
+    """Real name + picture for a Messenger PSID / Instagram user, via the
+    stored Page token. Webhooks carry only the id, so without this the
+    dashboard can only show "Customer". Permission errors (e.g. missing
+    pages_messaging / instagram_manage_messages advanced access) return
+    empty fields — the caller keeps the fallback and retries later."""
+    if channel_type == ChannelType.INSTAGRAM:
+        fields = "name,username,profile_pic"
+    else:
+        fields = "first_name,last_name,profile_pic"
     try:
         response = await http_client().get(
-            _graph(user_id), params={"fields": "name"}, headers=_auth(token), timeout=15
+            _graph(user_id), params={"fields": fields}, headers=_auth(token), timeout=15
         )
-        if response.status_code < 300:
-            return str(response.json().get("name", ""))
-    except httpx.HTTPError:
-        pass
-    return ""
+    except httpx.HTTPError as exc:
+        log.warning("Profile fetch failed: %s", type(exc).__name__)
+        return {"name": "", "profile_pic": ""}
+    if response.status_code >= 300:
+        # Status only: the body can echo ids; the token is never logged.
+        log.warning("Profile fetch rejected: HTTP %s", response.status_code)
+        return {"name": "", "profile_pic": ""}
+    try:
+        data = response.json()
+    except ValueError:
+        return {"name": "", "profile_pic": ""}
+    if not isinstance(data, dict):
+        return {"name": "", "profile_pic": ""}
+    name = " ".join(
+        str(data.get(k) or "").strip()
+        for k in ("first_name", "last_name")
+    ).strip()
+    if not name:
+        name = str(data.get("name") or "").strip()
+    if not name and data.get("username"):
+        name = "@" + str(data["username"]).strip().lstrip("@")
+    pic = data.get("profile_pic") or ""
+    if isinstance(pic, dict):  # some shapes nest {data: {url: ...}}
+        pic = (pic.get("data") or {}).get("url", "")
+    return {"name": name[:160], "profile_pic": str(pic)[:1000]}
+
+
+async def fetch_profile_name(token: str, user_id: str) -> str:
+    return (await fetch_profile(token, user_id))["name"]
 
 
 def parse_messages(entry_type: ChannelType, body: dict[str, Any]) -> list[InboundMessage]:

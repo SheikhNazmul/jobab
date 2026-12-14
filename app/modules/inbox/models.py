@@ -51,6 +51,9 @@ class Contact(Base, TimeStampMixin):
     channel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"))
     external_id: Mapped[str] = mapped_column(String(160))
     name: Mapped[str] = mapped_column(String(160), default="", server_default="")
+    # Cached Messenger/IG profile (fetched with the Page token on message).
+    profile_pic: Mapped[str] = mapped_column(Text, default="", server_default="")
+    profile_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     phone: Mapped[str] = mapped_column(String(32), default="", server_default="")
     address: Mapped[str] = mapped_column(Text, default="", server_default="")
     # Website-chat visitors prove who they are with a token; we keep its hash.

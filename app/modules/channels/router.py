@@ -18,7 +18,7 @@ from app.modules.channels import service as channels
 from app.modules.channels.models import ChannelType
 from app.modules.shops.models import Role
 from app.modules.shops.service import audit
-from app.modules.users.deps import AuthDep, ManagerDep, load_auth
+from app.modules.users.deps import OwnerDep, load_auth
 
 log = logging.getLogger("app.channels")
 
@@ -40,13 +40,13 @@ class ChannelPatch(BaseModel):
 
 
 @router.get("")
-async def list_(auth: AuthDep, session: SessionDep):
+async def list_(auth: OwnerDep, session: SessionDep):
     rows = await channels.list_channels(session, auth.shop.id)
     return {"channels": [channels.channel_public(c) for c in rows]}
 
 
 @router.get("/widget-code")
-async def widget_code(auth: AuthDep, session: SessionDep):
+async def widget_code(auth: OwnerDep, session: SessionDep):
     channel = await channels.webchat_channel(session, auth.shop.id)
     if channel is None:
         raise NotFound("No website chat channel.")
@@ -59,7 +59,7 @@ async def widget_code(auth: AuthDep, session: SessionDep):
 
 @router.post("/meta", status_code=201)
 async def connect_meta(
-    body: MetaConnectIn, request: Request, auth: ManagerDep, session: SessionDep
+    body: MetaConnectIn, request: Request, auth: OwnerDep, session: SessionDep
 ):
     channel = await channels.connect_meta_channel(
         session, auth.shop.id,
@@ -84,7 +84,7 @@ def _dashboard_redirect(**params: str) -> RedirectResponse:
 
 
 @router.get("/facebook/start")
-async def facebook_start(auth: ManagerDep):
+async def facebook_start(auth: OwnerDep):
     """Start URL for Facebook Login; the dashboard sends the owner there."""
     return {"url": facebook_oauth.start_url(auth.shop.id, auth.user.id)}
 
@@ -105,7 +105,7 @@ async def facebook_callback(request: Request, session: SessionDep,
     except AppError:
         return _dashboard_redirect(fb_error="Please sign in, then connect your Page.")
     if (str(auth.shop.id) != body["shop"] or str(auth.user.id) != body["user"]
-            or auth.role not in (Role.OWNER, Role.MANAGER)):
+            or auth.role != Role.OWNER):
         return _dashboard_redirect(
             fb_error="That Facebook login does not match this shop. Please connect again.")
     if not facebook_oauth.configured():
@@ -124,7 +124,7 @@ async def facebook_callback(request: Request, session: SessionDep,
 
 
 @router.get("/facebook/pending")
-async def facebook_pending(pending_id: str, auth: ManagerDep):
+async def facebook_pending(pending_id: str, auth: OwnerDep):
     pages = facebook_oauth.pending_pages(pending_id, auth.shop.id, auth.user.id)
     if pages is None:
         raise NotFound("That Page selection expired. Please connect again.")
@@ -133,7 +133,7 @@ async def facebook_pending(pending_id: str, auth: ManagerDep):
 
 @router.post("/facebook/confirm", status_code=201)
 async def facebook_confirm(body: FacebookConfirmIn, request: Request,
-                           auth: ManagerDep, session: SessionDep):
+                           auth: OwnerDep, session: SessionDep):
     page = facebook_oauth.take_page(body.pending_id, auth.shop.id, auth.user.id,
                                     body.page_id)
     if page is None:
@@ -152,7 +152,7 @@ async def facebook_confirm(body: FacebookConfirmIn, request: Request,
 
 @router.post("/{channel_id}/meta-subscribe")
 async def meta_subscribe(
-    channel_id: uuid.UUID, request: Request, auth: ManagerDep, session: SessionDep
+    channel_id: uuid.UUID, request: Request, auth: OwnerDep, session: SessionDep
 ):
     """Fix Messenger delivery: subscribe the app to the Page via Graph API
     using the stored Page token (the token never leaves the server)."""
@@ -171,7 +171,7 @@ async def meta_subscribe(
 
 
 @router.patch("/{channel_id}")
-async def patch(channel_id: uuid.UUID, body: ChannelPatch, auth: ManagerDep, session: SessionDep):
+async def patch(channel_id: uuid.UUID, body: ChannelPatch, auth: OwnerDep, session: SessionDep):
     channel = await channels.get_channel(session, auth.shop.id, channel_id)
     if channel is None:
         raise NotFound("Channel not found.")
@@ -192,7 +192,7 @@ async def patch(channel_id: uuid.UUID, body: ChannelPatch, auth: ManagerDep, ses
 
 
 @router.post("/{channel_id}/rotate-key")
-async def rotate_key(channel_id: uuid.UUID, auth: ManagerDep, session: SessionDep):
+async def rotate_key(channel_id: uuid.UUID, auth: OwnerDep, session: SessionDep):
     channel = await channels.get_channel(session, auth.shop.id, channel_id)
     if channel is None or channel.type != ChannelType.WEBCHAT:
         raise NotFound("No such website chat channel.")
@@ -202,7 +202,7 @@ async def rotate_key(channel_id: uuid.UUID, auth: ManagerDep, session: SessionDe
 
 
 @router.delete("/{channel_id}")
-async def delete(channel_id: uuid.UUID, auth: ManagerDep, session: SessionDep):
+async def delete(channel_id: uuid.UUID, auth: OwnerDep, session: SessionDep):
     channel = await channels.get_channel(session, auth.shop.id, channel_id)
     if channel is None:
         raise NotFound("Channel not found.")

@@ -26,7 +26,7 @@ from app.modules.channels.models import Channel
 from app.modules.orders.models import Order
 from app.modules.shops.models import Shop
 from app.modules.shops.service import audit
-from app.modules.users.deps import ManagerDep
+from app.modules.users.deps import OwnerDep
 
 router = APIRouter(prefix="/api/plugin", tags=["plugin"])
 
@@ -47,7 +47,7 @@ async def _shop_for_plugin(session, key: str | None, secret: str | None) -> tupl
 
 
 @router.post("/secret")
-async def make_plugin_secret(request: Request, auth: ManagerDep, session: SessionDep):
+async def make_plugin_secret(request: Request, auth: OwnerDep, session: SessionDep):
     """Dashboard: generate/rotate the plugin secret. Shown once."""
     channel = await channels.webchat_channel(session, auth.shop.id)
     if channel is None:

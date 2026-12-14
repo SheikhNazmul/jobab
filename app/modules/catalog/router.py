@@ -22,7 +22,7 @@ from app.modules.catalog.service import (
 )
 from app.modules.catalog.woocommerce import sync_woocommerce
 from app.modules.shops.service import audit
-from app.modules.users.deps import AuthDep, ManagerDep
+from app.modules.users.deps import OwnerDep, StaffDep
 
 settings = get_settings()
 router = APIRouter(prefix="/api/products", tags=["products"])
@@ -54,7 +54,7 @@ async def _owned(session, auth, product_id: uuid.UUID) -> Product:
 
 @router.get("")
 async def list_products(
-    auth: AuthDep,
+    auth: StaffDep,
     session: SessionDep,
     q: str = Query(default="", max_length=120),
     status: str = Query(default="all", pattern="^(all|active|inactive)$"),
@@ -91,20 +91,20 @@ async def list_products(
 
 
 @router.post("", response_model=ProductOut, status_code=201)
-async def add_product(body: ProductIn, auth: ManagerDep, session: SessionDep):
+async def add_product(body: ProductIn, auth: OwnerDep, session: SessionDep):
     product = await create_product(session, auth.shop.id, body)
     spawn(refresh_embeddings(auth.shop.id), "refresh-embeddings")
     return product
 
 
 @router.get("/{product_id}", response_model=ProductOut)
-async def read_product(product_id: uuid.UUID, auth: AuthDep, session: SessionDep):
+async def read_product(product_id: uuid.UUID, auth: StaffDep, session: SessionDep):
     return await _owned(session, auth, product_id)
 
 
 @router.patch("/{product_id}", response_model=ProductOut)
 async def edit_product(
-    product_id: uuid.UUID, body: ProductPatch, auth: ManagerDep, session: SessionDep
+    product_id: uuid.UUID, body: ProductPatch, auth: OwnerDep, session: SessionDep
 ):
     product = await _owned(session, auth, product_id)
     changes = body.model_dump(exclude_unset=True)
@@ -122,7 +122,7 @@ async def edit_product(
 
 
 @router.delete("/{product_id}")
-async def remove_product(product_id: uuid.UUID, auth: ManagerDep, session: SessionDep):
+async def remove_product(product_id: uuid.UUID, auth: OwnerDep, session: SessionDep):
     await _owned(session, auth, product_id)
     # Past orders keep their own copy of the item, so deleting is safe.
     await session.execute(
@@ -132,7 +132,7 @@ async def remove_product(product_id: uuid.UUID, auth: ManagerDep, session: Sessi
 
 
 @router.post("/import")
-async def import_csv(body: CsvImportIn, auth: ManagerDep, session: SessionDep):
+async def import_csv(body: CsvImportIn, auth: OwnerDep, session: SessionDep):
     rows, errors = parse_csv(body.csv)
     counts = await import_products(session, auth.shop.id, rows)
     spawn(refresh_embeddings(auth.shop.id), "refresh-embeddings")
@@ -141,7 +141,7 @@ async def import_csv(body: CsvImportIn, auth: ManagerDep, session: SessionDep):
 
 @router.put("/{product_id}/image", response_model=ProductOut)
 async def upload_image(
-    product_id: uuid.UUID, request: Request, auth: ManagerDep, session: SessionDep
+    product_id: uuid.UUID, request: Request, auth: OwnerDep, session: SessionDep
 ):
     product = await _owned(session, auth, product_id)
     data = await request.body()
@@ -163,7 +163,7 @@ async def upload_image(
 
 @router.post("/sync/woocommerce")
 async def woocommerce_sync(
-    body: WooSyncIn, request: Request, auth: ManagerDep, session: SessionDep
+    body: WooSyncIn, request: Request, auth: OwnerDep, session: SessionDep
 ):
     counts = await sync_woocommerce(
         session, auth.shop.id, body.url, body.consumer_key, body.consumer_secret

@@ -98,7 +98,11 @@ var NAV = [
 ];
 function renderShell() {
   var nav = h("nav");
-  var items = NAV.slice();
+  var role = state.me.role;
+  var allowed = role === "ads_specialist" ? ["overview", "orders", "leads"]
+    : role === "owner" ? null
+    : ["overview", "inbox", "orders", "products", "leads", "complaints"];
+  var items = NAV.filter(function (n) { return !allowed || allowed.indexOf(n[0]) >= 0; });
   if (state.me.is_admin) items.push(["admin", "Platform Admin"]);
   items.forEach(function (it) {
     var btn = h("button", { "data-view": it[0],
@@ -138,6 +142,11 @@ function logout() { api("POST", "/auth/logout").then(function () { location.relo
 
 function go(view) {
   if (view === "admin" && !(state.me && state.me.is_admin)) view = "overview";
+  var role2 = state.me && state.me.role;
+  var okViews = role2 === "ads_specialist" ? ["overview", "orders", "leads", "admin"]
+    : role2 === "owner" ? null
+    : ["overview", "inbox", "orders", "products", "leads", "complaints", "admin"];
+  if (okViews && okViews.indexOf(view) < 0) view = "overview";
   state.view = view;
   document.querySelectorAll(".side nav button").forEach(function (b) {
     b.classList.toggle("active", b.getAttribute("data-view") === view);
@@ -1035,9 +1044,9 @@ VIEWS.team = function (host) {
       var tb = h("tbody");
       rows.forEach(function (m) {
         var roleSel = h("select", { onchange: function () {
-          api("PATCH", "/shop/team/" + m.id + "?role=" + roleSel.value)
+          api("PATCH", "/shop/team/" + m.id, { role: roleSel.value })
             .then(function () { toast("Updated"); }).catch(fail);
-        } }, ["owner", "manager", "agent"].map(function (ro) {
+        } }, ["owner", "moderator", "ads_specialist"].map(function (ro) {
           return h("option", { value: ro, selected: ro === m.role }, ro); }));
         tb.appendChild(h("tr", {}, h("td", {}, m.name), h("td", {}, m.email),
           h("td", {}, roleSel),
@@ -1056,7 +1065,7 @@ VIEWS.team = function (host) {
       field("Name", f.name = h("input", { required: true })),
       field("Email", f.email = h("input", { type: "email", required: true })),
       field("Temporary password", f.pw = h("input", { value: randomPw() })),
-      field("Role", f.role = h("select", {}, ["agent", "manager", "owner"].map(function (r) {
+      field("Role", f.role = h("select", {}, ["moderator", "ads_specialist", "owner"].map(function (r) {
         return h("option", { value: r }, r); })))), function (close) {
       api("POST", "/shop/team", { name: f.name.value, email: f.email.value,
         password: f.pw.value, role: f.role.value }).then(function () {

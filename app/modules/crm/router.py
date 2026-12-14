@@ -10,7 +10,7 @@ from app.core.errors import NotFound
 from app.db.session import SessionDep
 from app.modules.crm import service as crm
 from app.modules.crm.models import CommentLog, Complaint, ComplaintStatus, Lead, LeadStatus
-from app.modules.users.deps import AuthDep
+from app.modules.users.deps import AuthDep, StaffDep
 
 router = APIRouter(prefix="/api", tags=["crm"])
 
@@ -34,7 +34,7 @@ async def list_leads(
 @router.patch("/leads/{lead_id}")
 async def set_lead(
     lead_id: uuid.UUID,
-    auth: AuthDep,
+    auth: StaffDep,
     session: SessionDep,
     status: Literal["new", "contacted", "won", "lost"] = Query(),
 ):
@@ -46,7 +46,7 @@ async def set_lead(
 
 @router.get("/complaints")
 async def list_complaints(
-    auth: AuthDep,
+    auth: StaffDep,
     session: SessionDep,
     status: str = Query(default="", max_length=20),
     limit: int = Query(default=100, ge=1, le=300),
@@ -61,7 +61,7 @@ async def list_complaints(
 
 
 @router.post("/complaints/{complaint_id}/resolve")
-async def resolve_complaint(complaint_id: uuid.UUID, auth: AuthDep, session: SessionDep):
+async def resolve_complaint(complaint_id: uuid.UUID, auth: StaffDep, session: SessionDep):
     complaint = await crm.resolve_complaint(session, auth.shop.id, complaint_id)
     if complaint is None:
         raise NotFound("Complaint not found.")
@@ -70,7 +70,7 @@ async def resolve_complaint(complaint_id: uuid.UUID, auth: AuthDep, session: Ses
 
 @router.get("/comments")
 async def list_comments(
-    auth: AuthDep, session: SessionDep, limit: int = Query(default=100, ge=1, le=300)
+    auth: StaffDep, session: SessionDep, limit: int = Query(default=100, ge=1, le=300)
 ):
     rows = await session.scalars(
         select(CommentLog)

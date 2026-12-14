@@ -98,6 +98,12 @@ async def require_admin(auth: Annotated[AuthContext, Depends(get_auth)]) -> Auth
 
 
 AuthDep = Annotated[AuthContext, Depends(get_auth)]
+# Permission groups (Platform Owner = ADMIN_EMAIL via AdminDep, separate):
+# Shop Owner: everything in own shop. Moderator: inbox/orders/comments.
+# Ads Specialist: read-only analytics/orders/leads.
 ManagerDep = Annotated[AuthContext, Depends(require_roles(Role.OWNER, Role.MANAGER))]
 OwnerDep = Annotated[AuthContext, Depends(require_roles(Role.OWNER))]
+StaffDep = Annotated[AuthContext, Depends(require_roles(
+    Role.OWNER, Role.MANAGER, Role.MODERATOR, Role.AGENT))]
+ReadDep = AuthDep  # any member incl. ads_specialist (read-only routes)
 AdminDep = Annotated[AuthContext, Depends(require_admin)]

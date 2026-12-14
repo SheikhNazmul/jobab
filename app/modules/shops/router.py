@@ -18,7 +18,7 @@ from app.modules.shops.schemas import (
     ShopSettings,
 )
 from app.modules.shops.service import audit, credits_left, owner_count, shop_settings
-from app.modules.users.deps import AuthDep, ManagerDep, OwnerDep
+from app.modules.users.deps import OwnerDep, StaffDep
 from app.modules.users.models import User, UserSession
 from app.modules.users.service import create_user, get_user_by_email
 
@@ -26,12 +26,12 @@ router = APIRouter(prefix="/api/shop", tags=["shop"])
 
 
 @router.get("/settings")
-async def get_settings_(auth: AuthDep):
+async def get_settings_(auth: OwnerDep):
     return {"name": auth.shop.name, "settings": shop_settings(auth.shop).model_dump(mode="json")}
 
 
 @router.put("/settings")
-async def put_settings(body: ShopSettings, request: Request, auth: ManagerDep, session: SessionDep):
+async def put_settings(body: ShopSettings, request: Request, auth: OwnerDep, session: SessionDep):
     await session.execute(
         update(Shop).where(Shop.id == auth.shop.id).values(settings=body.model_dump(mode="json"))
     )
@@ -53,7 +53,7 @@ async def patch_profile(body: ShopProfileIn, auth: OwnerDep, session: SessionDep
 
 
 @router.get("/usage")
-async def usage(auth: AuthDep, session: SessionDep):
+async def usage(auth: OwnerDep, session: SessionDep):
     since = utcnow() - timedelta(days=14)
     day = func.date_trunc("day", UsageEvent.created_at)
     rows = await session.execute(
@@ -74,7 +74,7 @@ async def usage(auth: AuthDep, session: SessionDep):
 
 
 @router.get("/team", response_model=list[MemberOut])
-async def team(auth: AuthDep, session: SessionDep):
+async def team(auth: StaffDep, session: SessionDep):
     rows = await session.execute(
         select(Membership, User)
         .join(User, User.id == Membership.user_id)

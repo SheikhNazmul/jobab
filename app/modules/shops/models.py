@@ -20,7 +20,11 @@ from app.db.base import Base, TimeStampMixin, value_enum
 
 
 class Role(enum.StrEnum):
-    OWNER = "owner"
+    OWNER = "owner"  # Shop Owner: full own shop
+    MODERATOR = "moderator"  # inbox reply, orders, comments
+    ADS_SPECIALIST = "ads_specialist"  # read-only analytics/orders/leads
+    # Legacy values kept for existing rows: manager ~ owner-level ops,
+    # agent ~ moderator. New invites use the three roles above.
     MANAGER = "manager"
     AGENT = "agent"
 

@@ -142,7 +142,7 @@ class MemberIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
-    role: Role = Role.AGENT
+    role: Role = Role.MODERATOR
 
 
 class MemberRoleIn(BaseModel):

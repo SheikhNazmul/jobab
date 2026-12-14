@@ -27,7 +27,7 @@ from app.modules.inbox.models import (
 )
 from app.modules.shops.models import Shop
 from app.modules.shops.schemas import ShopSettings
-from app.modules.users.deps import AuthContext, AuthDep, auth_for_stream
+from app.modules.users.deps import AuthContext, StaffDep, auth_for_stream
 
 router = APIRouter(prefix="/api", tags=["inbox"])
 
@@ -68,7 +68,7 @@ async def _load(session: SessionDep, auth: AuthContext, convo_id: uuid.UUID):
 
 @router.get("/conversations")
 async def list_conversations(
-    auth: AuthDep,
+    auth: StaffDep,
     session: SessionDep,
     filter: Literal["all", "open", "closed", "needs_human", "unread",
                     "unreplied", "orders", "tickets", "resolved", "archived"] = "all",
@@ -101,7 +101,7 @@ async def list_conversations(
 
 
 @router.get("/conversations/{convo_id}")
-async def get_conversation(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep):
+async def get_conversation(convo_id: uuid.UUID, auth: StaffDep, session: SessionDep):
     convo, contact, channel = await _load(session, auth, convo_id)
     return inbox.conversation_dict(convo, contact, channel)
 
@@ -109,7 +109,7 @@ async def get_conversation(convo_id: uuid.UUID, auth: AuthDep, session: SessionD
 @router.get("/conversations/{convo_id}/messages")
 async def get_messages(
     convo_id: uuid.UUID,
-    auth: AuthDep,
+    auth: StaffDep,
     session: SessionDep,
     before_seq: int = Query(default=0, ge=0),
     limit: int = Query(default=60, ge=1, le=100),
@@ -125,7 +125,7 @@ async def get_messages(
 
 
 @router.post("/conversations/{convo_id}/reply")
-async def send_reply(convo_id: uuid.UUID, body: ReplyIn, auth: AuthDep, session: SessionDep):
+async def send_reply(convo_id: uuid.UUID, body: ReplyIn, auth: StaffDep, session: SessionDep):
     convo, contact, channel = await _load(session, auth, convo_id)
     settings_model = ShopSettings.model_validate((await session.get(Shop, auth.shop.id)).settings)
 
@@ -153,7 +153,7 @@ async def send_reply(convo_id: uuid.UUID, body: ReplyIn, auth: AuthDep, session:
 
 
 @router.post("/conversations/{convo_id}/ai")
-async def toggle_ai(convo_id: uuid.UUID, body: AiToggleIn, auth: AuthDep, session: SessionDep):
+async def toggle_ai(convo_id: uuid.UUID, body: AiToggleIn, auth: StaffDep, session: SessionDep):
     convo, _, _ = await _load(session, auth, convo_id)
     convo.ai_enabled = body.enabled
     if body.enabled:
@@ -166,7 +166,7 @@ async def toggle_ai(convo_id: uuid.UUID, body: AiToggleIn, auth: AuthDep, sessio
 
 
 @router.post("/conversations/{convo_id}/resolve")
-async def resolve(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep):
+async def resolve(convo_id: uuid.UUID, auth: StaffDep, session: SessionDep):
     convo, _, _ = await _load(session, auth, convo_id)
     convo.needs_human = False
     convo.needs_human_reason = ""
@@ -177,7 +177,7 @@ async def resolve(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep):
 @router.post("/conversations/{convo_id}/status")
 async def set_status(
     convo_id: uuid.UUID,
-    auth: AuthDep,
+    auth: StaffDep,
     session: SessionDep,
     status: Annotated[Literal["open", "closed"], Query()],
 ):
@@ -187,7 +187,7 @@ async def set_status(
 
 
 @router.post("/conversations/{convo_id}/assign")
-async def assign(convo_id: uuid.UUID, body: AssignIn, auth: AuthDep, session: SessionDep):
+async def assign(convo_id: uuid.UUID, body: AssignIn, auth: StaffDep, session: SessionDep):
     convo, _, _ = await _load(session, auth, convo_id)
     if body.user_id is not None:
         from app.modules.shops.models import Membership
@@ -204,7 +204,7 @@ async def assign(convo_id: uuid.UUID, body: AssignIn, auth: AuthDep, session: Se
 
 
 @router.post("/conversations/{convo_id}/read")
-async def mark_read(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep):
+async def mark_read(convo_id: uuid.UUID, auth: StaffDep, session: SessionDep):
     await _load(session, auth, convo_id)
     await inbox.mark_read(session, auth.shop.id, convo_id)
     return {"ok": True}
@@ -212,14 +212,14 @@ async def mark_read(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep):
 
 
 @router.post("/conversations/{convo_id}/labels")
-async def set_labels(convo_id: uuid.UUID, body: LabelsIn, auth: AuthDep, session: SessionDep):
+async def set_labels(convo_id: uuid.UUID, body: LabelsIn, auth: StaffDep, session: SessionDep):
     convo, _, _ = await _load(session, auth, convo_id)
     convo.labels = inbox.clean_labels(body.labels)
     return {"ok": True, "labels": convo.labels}
 
 
 @router.post("/conversations/{convo_id}/archive")
-async def archive(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep,
+async def archive(convo_id: uuid.UUID, auth: StaffDep, session: SessionDep,
                   archived: Annotated[bool, Query()] = True):
     convo, _, _ = await _load(session, auth, convo_id)
     labels = [x for x in (convo.labels or []) if x.lower() != "archived"]
@@ -233,7 +233,7 @@ async def archive(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep,
 
 
 @router.get("/conversations/{convo_id}/panel")
-async def panel(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep):
+async def panel(convo_id: uuid.UUID, auth: StaffDep, session: SessionDep):
     """Right-hand panel: this customer's orders, tickets, notes, activity."""
     from app.modules.crm.models import Complaint
     from app.modules.orders.models import Order
@@ -275,7 +275,7 @@ async def panel(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep):
 
 
 @router.post("/conversations/{convo_id}/notes")
-async def add_note(convo_id: uuid.UUID, body: NoteIn, auth: AuthDep, session: SessionDep):
+async def add_note(convo_id: uuid.UUID, body: NoteIn, auth: StaffDep, session: SessionDep):
     convo, _, _ = await _load(session, auth, convo_id)
     note = await inbox.add_message(
         session, convo, direction=Direction.INTERNAL, sender=Sender.AGENT,
@@ -286,7 +286,7 @@ async def add_note(convo_id: uuid.UUID, body: NoteIn, auth: AuthDep, session: Se
 
 
 @router.post("/conversations/{convo_id}/summary")
-async def summary(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep):
+async def summary(convo_id: uuid.UUID, auth: StaffDep, session: SessionDep):
     """Short AI summary of the chat; extractive fallback if LLM is down."""
     convo, contact, _channel = await _load(session, auth, convo_id)
     rows = list(await session.scalars(

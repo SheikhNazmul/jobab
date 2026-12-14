@@ -15,7 +15,7 @@ from app.modules.orders.models import Order, OrderStatus
 from app.modules.orders.service import LineRequest
 from app.modules.shops.models import Shop
 from app.modules.shops.service import audit
-from app.modules.users.deps import AuthDep, ManagerDep
+from app.modules.users.deps import AuthDep, StaffDep
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -86,7 +86,7 @@ async def order_stats(auth: AuthDep, session: SessionDep):
 
 @router.post("", status_code=201)
 async def create_order(
-    body: ManualOrderIn, request: Request, auth: ManagerDep, session: SessionDep
+    body: ManualOrderIn, request: Request, auth: StaffDep, session: SessionDep
 ):
     shop = await session.get(Shop, auth.shop.id)
     lines = [
@@ -114,7 +114,7 @@ async def get_order(order_id: uuid.UUID, auth: AuthDep, session: SessionDep):
 
 @router.patch("/{order_id}")
 async def patch_order(
-    order_id: uuid.UUID, body: OrderPatch, request: Request, auth: ManagerDep, session: SessionDep
+    order_id: uuid.UUID, body: OrderPatch, request: Request, auth: StaffDep, session: SessionDep
 ):
     order = await orders.get_order(session, auth.shop.id, order_id)
     if order is None:

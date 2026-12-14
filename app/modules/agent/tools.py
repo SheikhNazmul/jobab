@@ -116,8 +116,9 @@ def tool_schemas(settings: ShopSettings) -> list[dict[str, Any]]:
             }, ["quote_id", "customer_name", "phone", "address"]),
         _fn("save_customer_lead",
             "Save a customer who is interested but has not ordered yet, so the team "
-            "can follow up. Use when they ask you to keep their number or will "
-            "decide later.",
+            "can follow up. ALWAYS call this as soon as the customer gives a name, "
+            "phone number, route/address, or shows order/booking intent — even if "
+            "they have not confirmed. Do not wait for them to ask.",
             {
                 "name": _str("Customer name, if given."),
                 "phone": _str("Customer phone, if given."),
@@ -125,7 +126,8 @@ def tool_schemas(settings: ShopSettings) -> list[dict[str, Any]]:
             }, ["interest"]),
         _fn("report_complaint",
             "Record a complaint or a problem with an order and bring in a person. "
-            "Use for refunds, damaged items, wrong deliveries or an upset customer.",
+            "ALWAYS call this when the customer is dissatisfied, angry, wants a "
+            "refund, or reports a problem, late/wrong/damaged delivery.",
             {"summary": _str("A short, neutral summary of the problem.")}, ["summary"]),
         _fn("handoff_to_human",
             "Stop answering and hand the chat to a team member. Use when you cannot "
@@ -308,6 +310,8 @@ async def _place_order(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
 
 
 async def _save_customer_lead(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    if ctx.outcome.lead_ids:  # deterministic capture already saved this lead
+        return {"ok": True, "already_saved": True}
     lead = await crm.save_lead(
         ctx.session, ctx.shop.id,
         name=str(args.get("name") or ctx.contact.name or ""),
@@ -323,6 +327,10 @@ async def _save_customer_lead(ctx: ToolContext, args: dict[str, Any]) -> dict[st
 
 
 async def _report_complaint(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    if ctx.outcome.complaint_ids:  # deterministic capture already opened it
+        ctx.outcome.handoff = True
+        ctx.outcome.handoff_reason = "Complaint"
+        return {"ok": True, "handed_off": True, "already_saved": True}
     complaint = await crm.open_complaint(
         ctx.session, ctx.shop.id, str(args.get("summary") or "Complaint"),
         conversation_id=ctx.conversation.id, contact_id=ctx.contact.id,

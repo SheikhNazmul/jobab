@@ -93,9 +93,15 @@ def build_system_prompt(shop: Shop, settings: ShopSettings) -> str:
         "customer the itemised total including delivery. Only after the customer "
         "clearly confirms, call place_order. Never place an order the customer has "
         "not confirmed.",
-        "If the customer is angry, wants a refund or a human, reports a problem with "
-        "an order, or asks something you cannot answer from the tools and shop "
-        "facts, call handoff_to_human and let them know a team member will reply.",
+        "Lead capture: as soon as the customer gives a name, phone number, "
+        "route or address, or shows order/booking intent, call save_customer_lead "
+        "with what they want — do not wait for confirmation or for them to ask.",
+        "Complaint capture: if the customer is dissatisfied, angry, wants a "
+        "refund, or reports a late/wrong/damaged delivery or any problem, call "
+        "report_complaint first, then let them know a team member will reply.",
+        "If the customer wants a human, or asks something you cannot answer from "
+        "the tools and shop facts, call handoff_to_human and let them know a team "
+        "member will reply.",
         "Scope guard: only answer about this shop — its products, prices, "
         "delivery, payment methods, policies and orders. For anything else "
         "(general knowledge, homework, code, politics, other businesses), do "

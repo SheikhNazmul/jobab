@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.utils import utcnow
-from app.modules.agent import guard, llm, media
+from app.modules.agent import capture, guard, llm, media
 from app.modules.agent.prompt import MAX_HISTORY_MESSAGES, build_system_prompt, handoff_message
 from app.modules.agent.tools import AgentOutcome, ToolContext, run_tool, tool_schemas
 from app.modules.channels.models import Channel
@@ -55,26 +55,39 @@ async def generate_reply(
 ) -> ReplyResult:
     settings_model = ShopSettings.model_validate(shop.settings or {})
 
-    if inbox.ai_is_muted(conversation) or conversation.needs_human:
-        return ReplyResult(skipped="muted")
-    if not settings.AI_ENABLED or not settings_model.ai.enabled:
-        return ReplyResult(skipped="ai_off")
-    if not settings.llm_configured:
-        return ReplyResult(skipped="not_configured")
-    if not await shop_owner_approved(session, shop.id):
-        return ReplyResult(skipped="approval_pending")
     latest = await session.scalar(
         select(Message).where(Message.conversation_id == conversation.id,
                               Message.direction == Direction.IN)
         .order_by(Message.seq.desc()).limit(1))
+    # Deterministic CRM capture first: lead/complaint rows must exist even
+    # when the guard hands off, AI is muted, or the model never calls the
+    # save_customer_lead / report_complaint tools.
+    captured = await capture.ensure_crm_capture(
+        session, shop, conversation, contact, latest.text if latest else "")
+    base_outcome = AgentOutcome(
+        lead_ids=[captured.lead_id] if captured.lead_id else [],
+        complaint_ids=[captured.complaint_id] if captured.complaint_id else [],
+        events=list(captured.events),
+    )
+
+    if inbox.ai_is_muted(conversation) or conversation.needs_human:
+        return ReplyResult(outcome=base_outcome, skipped="muted")
+    if not settings.AI_ENABLED or not settings_model.ai.enabled:
+        return ReplyResult(outcome=base_outcome, skipped="ai_off")
+    if not settings.llm_configured:
+        return ReplyResult(outcome=base_outcome, skipped="not_configured")
+    if not await shop_owner_approved(session, shop.id):
+        return ReplyResult(outcome=base_outcome, skipped="approval_pending")
     hit = guard.classify(latest.text if latest else "")
     if hit is not None:
         reply = await inbox.add_message(
             session, conversation, direction=Direction.OUT, sender=Sender.AI,
             text=hit.reply, meta={"guard": hit.category})
         await _handoff(session, conversation, hit.reason)
-        return ReplyResult(reply=reply, outcome=AgentOutcome(
-            handoff=True, handoff_reason=hit.reason), skipped=f"guard:{hit.category}")
+        base_outcome.handoff = True
+        base_outcome.handoff_reason = hit.reason
+        return ReplyResult(reply=reply, outcome=base_outcome,
+                           skipped=f"guard:{hit.category}")
 
     # Voice note / photo on the latest message: download and hand to the
     # model as multimodal parts. Same guard and 1-credit rule as text; the
@@ -121,7 +134,7 @@ async def generate_reply(
         {"role": "system", "content": build_system_prompt(shop, settings_model)},
         *history,
     ]
-    outcome = AgentOutcome()
+    outcome = base_outcome
     ctx = ToolContext(
         session=session, shop=shop, settings=settings_model, conversation=conversation,
         contact=contact, outcome=outcome, channel_type=channel.type.value,

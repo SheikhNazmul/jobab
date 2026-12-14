@@ -228,11 +228,19 @@ function drawChart(host, days) {
     "▇ customer messages  ▇ orders"));
 }
 
-// ---- inbox -----------------------------------------------------------------
+// ---- inbox (LazyChat-style dark workspace) ---------------------------------
 VIEWS.inbox = function (host) {
-  var inbox = { active: null, filter: "all", convos: [] };
+  var TABS = [["all", "All Contacts"], ["orders", "Order Requests"],
+    ["unreplied", "Unreplied"], ["tickets", "Tickets"],
+    ["resolved", "Resolved"], ["archived", "Archived"]];
+  var CHANS = [["", "All channels"], ["messenger", "Facebook"],
+    ["instagram", "Instagram"], ["whatsapp", "WhatsApp"], ["webchat", "Web"]];
+  var CHAN_LABEL = { messenger: "Facebook", instagram: "Instagram",
+    whatsapp: "WhatsApp", webchat: "Website" };
+  var inbox = { active: null, filter: "all", channel: "", q: "", convos: [],
+    counts: {}, team: [], convo: null, panel: null };
   window.__inbox = inbox;
-  var listEl = h("div", { class: "convos" });
+
   function emptyState(title, sub) {
     return h("div", { class: "empty-state" },
       h("div", { class: "empty-icon", html: '<svg viewBox="0 0 24 24" aria-hidden="true">' +
@@ -241,113 +249,350 @@ VIEWS.inbox = function (host) {
       h("div", { class: "empty-title" }, title),
       sub ? h("div", { class: "empty-sub" }, sub) : null);
   }
-  function avatar(name, sm) {
+  function avatar(name, chanType, sm) {
     var initial = (name || "?").trim().charAt(0).toUpperCase() || "?";
-    return h("span", { class: "avatar" + (sm ? " sm" : ""), "aria-hidden": "true" }, initial);
+    var wrap = h("span", { class: "avatar-wrap" },
+      h("span", { class: "avatar" + (sm ? " sm" : ""), "aria-hidden": "true" }, initial));
+    if (chanType) wrap.appendChild(h("span",
+      { class: "chan-dot chan-" + chanType, title: CHAN_LABEL[chanType] || chanType },
+      (CHAN_LABEL[chanType] || "?").charAt(0)));
+    return wrap;
   }
+  function relTime(s) {
+    if (!s) return "";
+    var mins = Math.max(0, Math.round((Date.now() - new Date(s)) / 60000));
+    if (mins < 1) return "now";
+    if (mins < 60) return mins + "m ago";
+    if (mins < 1440) return Math.round(mins / 60) + "h ago";
+    if (mins < 10080) return Math.round(mins / 1440) + "d ago";
+    return when(s);
+  }
+  function labelChip(text, i, onRemove) {
+    var cls = "lbl lbl-" + (Math.abs(hash(text)) % 5);
+    if (text === "needs me") cls = "lbl lbl-need";
+    if (text === "AI") cls = "lbl lbl-ai";
+    var chip = h("span", { class: cls }, text);
+    if (onRemove) chip.appendChild(h("button", { type: "button", title: "Remove tag",
+      onclick: function (e) { e.stopPropagation(); onRemove(); } }, "×"));
+    return chip;
+  }
+  function hash(s) { var n = 0; for (var i = 0; i < s.length; i++)
+    n = (n * 31 + s.charCodeAt(i)) | 0; return n; }
+  function teamName(userId) {
+    var m = inbox.team.find(function (t) { return t.user_id === userId; });
+    return m ? (m.name || m.email) : null;
+  }
+
+  // Top bar: shop, tabs with counts, channel filter, availability.
+  var tabsEl = h("div", { class: "inbox-tabs" });
+  TABS.forEach(function (t) {
+    tabsEl.appendChild(h("button", { class: "inbox-tab", "data-f": t[0],
+      onclick: function () { inbox.filter = t[0]; loadConvos(); } },
+      t[1], h("span", { class: "tab-count hidden", "data-count": t[0] })));
+  });
+  var chanEl = h("div", { class: "chan-filter" });
+  CHANS.forEach(function (c) {
+    chanEl.appendChild(h("button", { "data-ch": c[0],
+      onclick: function () { inbox.channel = c[0]; loadConvos(); } }, c[1]));
+  });
+  var availEl = h("span", { class: "avail-pill" },
+    h("span", { class: "avail-dot" }), "AI Available");
+  var topbar = h("div", { class: "inbox-topbar" },
+    h("span", { class: "inbox-shop" }, (state.me.shop.name || "Inbox") + " ▾"),
+    tabsEl, chanEl, availEl);
+
+  var searchInput = h("input", { type: "search", placeholder: "Search name, phone, message…",
+    oninput: debounce(function () { inbox.q = searchInput.value.trim(); loadConvos(); }, 300) });
+  var needsBtn = h("button", { class: "dark-btn", title: "Only chats needing a person",
+    onclick: function () {
+      inbox.filter = inbox.filter === "needs_human" ? "all" : "needs_human";
+      loadConvos();
+    } }, "Filters");
+  var listEl = h("div", { class: "convos" });
+  var leftCol = h("div", { class: "inbox-left" },
+    h("div", { class: "inbox-search" }, searchInput, needsBtn), listEl);
   var threadEl = h("div", { class: "thread" },
     emptyState("Pick a conversation", "Choose a customer from the list to read and reply here."));
-  var filterBar = h("div", { class: "inbox-filters" });
-  [["all", "All"], ["unreplied", "Unreplied"], ["orders", "Orders"],
-   ["tickets", "Tickets"], ["needs_human", "Needs me"], ["unread", "Unread"]]
-    .forEach(function (f) {
-      filterBar.appendChild(h("button", { class: "filter-chip", "data-f": f[0],
-        onclick: function () { inbox.filter = f[0]; loadConvos(); } },
-        f[1], h("span", { class: "chip-count", "data-count": f[0] })));
-    });
-  var leftCol = h("div", { class: "inbox-left" }, filterBar, listEl);
-  host.appendChild(h("div", { class: "inbox" }, leftCol, threadEl));
+  var panelEl = h("aside", { class: "inbox-panel" },
+    h("div", { class: "panel-card" },
+      h("div", { class: "panel-empty" }, "Pick a conversation to see order actions, " +
+        "contact details, tags, notes and activity.")));
+  var grid = h("div", { class: "inbox" }, leftCol, threadEl, panelEl);
+  host.appendChild(h("div", { class: "inbox-wrap" }, topbar, grid));
+
+  api("GET", "/shop/team").then(function (r) { inbox.team = r || []; }).catch(function () {});
 
   function loadConvos() {
-    filterBar.querySelectorAll("button").forEach(function (b) {
+    tabsEl.querySelectorAll(".inbox-tab").forEach(function (b) {
       b.classList.toggle("active", b.getAttribute("data-f") === inbox.filter); });
-    api("GET", "/conversations?filter=" + inbox.filter + "&limit=60").then(function (r) {
+    chanEl.querySelectorAll("button").forEach(function (b) {
+      b.classList.toggle("active", b.getAttribute("data-ch") === inbox.channel); });
+    needsBtn.classList.toggle("on", inbox.filter === "needs_human");
+    var path = "/conversations?filter=" + inbox.filter + "&limit=60" +
+      (inbox.channel ? "&channel=" + inbox.channel : "") +
+      (inbox.q ? "&q=" + encodeURIComponent(inbox.q) : "");
+    api("GET", path).then(function (r) {
       inbox.convos = r.items;
-      if (r.counts) filterBar.querySelectorAll("[data-count]").forEach(function (el) {
-        var n = r.counts[el.getAttribute("data-count")];
-        el.textContent = n ? " " + n : ""; });
+      inbox.counts = r.counts || {};
+      tabsEl.querySelectorAll("[data-count]").forEach(function (el) {
+        var n = inbox.counts[el.getAttribute("data-count")];
+        el.textContent = n || "";
+        el.classList.toggle("hidden", !n);
+      });
+      var need = inbox.counts.needs_human || 0;
+      availEl.lastChild.textContent = need ? need + " need a person" : "AI Available";
       renderList();
     }).catch(fail);
   }
   function renderList() {
     clear(listEl);
     if (!inbox.convos.length) {
-      listEl.appendChild(emptyState("No conversations yet",
+      listEl.appendChild(emptyState("No conversations here",
         "New customer messages will appear here."));
       return;
     }
     inbox.convos.forEach(function (c) {
-      var tags = [];
-      if (c.needs_human) tags.push(h("span", { class: "tag bad" }, "needs me"));
-      else if (!c.ai_enabled) tags.push(h("span", { class: "tag" }, "manual"));
-      else tags.push(h("span", { class: "tag ai" }, "AI"));
+      var labels = (c.labels || []).filter(function (l) { return l !== "archived"; });
+      var tags = labels.map(function (l, i) { return labelChip(l, i); });
+      if (c.needs_human) tags.unshift(labelChip("needs me"));
+      else if (c.ai_enabled) tags.push(labelChip("AI"));
+      else tags.push(labelChip("manual"));
+      var assigned = teamName(c.assigned_user_id);
+      var sub = [CHAN_LABEL[c.channel.type] || c.channel.type,
+        c.contact.phone || null,
+        assigned ? "@" + assigned : "No agent assigned"].filter(Boolean).join(" · ");
       var el = h("div", { class: "convo" + (inbox.active === c.id ? " active" : ""),
         onclick: function () { openThread(c.id); } },
-        avatar(c.contact.name),
+        avatar(c.contact.name, c.channel.type),
         h("div", { class: "convo-main" },
           h("div", { class: "row1" },
             h("span", { class: "name" }, c.contact.name),
-            h("span", { class: "tag" }, c.channel.type),
-            c.unread ? h("span", { class: "unread" }, String(c.unread)) : null),
+            labels.indexOf("Priority") >= 0 || labels.indexOf("priority") >= 0
+              ? h("span", { class: "star", title: "Priority" }, "★") : null,
+            h("span", { class: "time" }, relTime(c.last_message_at))),
+          h("div", { class: "sub" }, sub),
           h("div", { class: "prev" }, c.last_preview || ""),
-          h("div", { class: "tags" }, tags)));
+          h("div", { class: "tags" }, tags,
+            c.unread ? h("span", { class: "unread" }, String(c.unread)) : null)));
       listEl.appendChild(el);
     });
   }
   function openThread(id) {
     inbox.active = id; renderList();
+    grid.classList.remove("show-panel");
     clear(threadEl).appendChild(emptyState("Loading…"));
     Promise.all([api("GET", "/conversations/" + id),
-      api("GET", "/conversations/" + id + "/messages")]).then(function (res) {
-      renderThread(res[0], res[1].messages);
-    }).catch(fail);
+      api("GET", "/conversations/" + id + "/messages"),
+      api("GET", "/conversations/" + id + "/panel").catch(function () { return null; })])
+      .then(function (res) {
+        inbox.convo = res[0]; inbox.panel = res[2];
+        renderThread(res[0], res[1].messages);
+        renderPanel(res[0], res[2]);
+      }).catch(fail);
   }
   function renderThread(convo, messages) {
     var log = h("div", { class: "thread-log" });
-    messages.forEach(function (m) { log.appendChild(bubble(m)); });
-    var aiBtn = h("button", { class: "btn sm ghost", onclick: function () {
+    messages.filter(function (m) { return m.direction !== "internal"; })
+      .forEach(function (m) { appendBubble(log, m); });
+    var assignSel = h("select", { title: "Assign agent",
+      onchange: function () {
+        api("POST", "/conversations/" + convo.id + "/assign",
+          { user_id: assignSel.value || null })
+          .then(function () { toast("Agent assigned"); loadConvos(); }).catch(fail);
+      } },
+      h("option", { value: "" }, "Assign Agent"),
+      inbox.team.map(function (t) {
+        return h("option", { value: t.user_id,
+          selected: t.user_id === convo.assigned_user_id }, t.name || t.email);
+      }));
+    var aiBtn = h("button", { class: "dark-btn", onclick: function () {
       api("POST", "/conversations/" + convo.id + "/ai", { enabled: !convo.ai_enabled })
-        .then(function () { openThread(convo.id); }).catch(fail);
+        .then(function () { openThread(convo.id); loadConvos(); }).catch(fail);
     } }, convo.ai_enabled ? "Take over" : "Give back to AI");
-    var resolveBtn = convo.needs_human ? h("button", { class: "btn sm",
+    var resolveBtn = convo.needs_human ? h("button", { class: "dark-btn primary",
       onclick: function () { api("POST", "/conversations/" + convo.id + "/resolve")
-        .then(function () { loadConvos(); openThread(convo.id); }).catch(fail); } }, "Resolve") : null;
+        .then(function () { loadConvos(); openThread(convo.id); }).catch(fail); } },
+      "Resolve") : null;
+    var archived = (convo.labels || []).indexOf("archived") >= 0;
+    var archiveBtn = h("button", { class: "dark-btn", title: archived ? "Unarchive" : "Archive",
+      onclick: function () {
+        api("POST", "/conversations/" + convo.id + "/archive?archived=" + (!archived))
+          .then(function () { toast(archived ? "Unarchived" : "Archived");
+            loadConvos(); openThread(convo.id); }).catch(fail);
+      } }, archived ? "Unarchive" : "Archive");
+    var panelBtn = h("button", { class: "dark-btn", title: "Customer panel",
+      onclick: function () { grid.classList.toggle("show-panel"); } }, "Panel");
     var input = h("input", { placeholder: "Write a reply…", maxlength: 4000 });
     function send(e) {
       e.preventDefault();
       var text = input.value.trim(); if (!text) return;
       input.value = "";
       api("POST", "/conversations/" + convo.id + "/reply", { text: text }).then(function (r) {
-        log.appendChild(bubble(r.message)); log.scrollTop = log.scrollHeight;
+        appendBubble(log, r.message); log.scrollTop = log.scrollHeight; loadConvos();
       }).catch(fail);
     }
     clear(threadEl);
     threadEl.appendChild(h("div", { class: "thread-head" },
-      avatar(convo.contact.name, true),
-      h("span", { class: "name" }, convo.contact.name +
-        (convo.contact.phone ? " · " + convo.contact.phone : "")),
-      convo.ai_enabled ? h("span", { class: "tag ai" }, "AI on") : h("span", { class: "tag" }, "manual"),
-      resolveBtn, aiBtn));
+      avatar(convo.contact.name, convo.channel.type, true),
+      h("div", { class: "who" },
+        h("div", { class: "name" }, convo.contact.name),
+        h("div", { class: "assign-row" }, "👤", assignSel,
+          convo.ai_enabled ? labelChip("AI on") : labelChip("manual"))),
+      resolveBtn, aiBtn, archiveBtn, panelBtn));
     threadEl.appendChild(log);
     threadEl.appendChild(h("form", { class: "thread-form", onsubmit: send },
-      input, h("button", { class: "btn", type: "submit" }, "Send")));
+      input, h("button", { class: "dark-btn primary", type: "submit" }, "Send")));
     log.scrollTop = log.scrollHeight;
     inbox.activeLog = log; inbox.activeId = convo.id;
   }
+  function appendBubble(log, m) {
+    log.appendChild(bubble(m));
+    var meta = h("div", { class: "msg-meta " + (m.direction === "in" ? "in" : "out") },
+      when(m.created_at),
+      m.sender === "ai" ? h("span", { class: "ai-mark" }, "  ✓ Replied by Jobab AI") : null,
+      m.sender === "agent" ? "  ✓ Replied by you" : null);
+    log.appendChild(meta);
+  }
   function bubble(m) {
     var cls = m.direction === "in" ? "in" : (m.sender === "ai" ? "ai" : "out");
-    var who = m.sender === "ai" ? "AI" : (m.sender === "agent" ? "You" : null);
+    var who = m.sender === "ai" ? "Jobab AI" : (m.sender === "agent" ? "You" : null);
     return h("div", { class: "bubble " + cls },
       who ? h("div", { class: "who" }, who) : null, m.text || "");
   }
+
+  // ---- right panel ---------------------------------------------------------
+  function renderPanel(convo, panel) {
+    panel = panel || { orders: [], complaints: [], notes: [], activity: [] };
+    clear(panelEl);
+    panelEl.appendChild(h("div", { class: "panel-card" },
+      h("h4", {}, "Order Actions"),
+      h("div", { class: "panel-actions" },
+        h("button", { class: "dark-btn", onclick: function () { go("orders"); } },
+          "Manage Orders"),
+        h("button", { class: "dark-btn", onclick: function () { createOrder(convo); } },
+          "Create Order")),
+      panel.orders.length ? h("div", { style: "margin-top:8px" },
+        panel.orders.map(function (o) {
+          return h("div", { class: "panel-order" },
+            h("span", {}, h("b", {}, o.number), " · " + o.status),
+            h("span", {}, money(o.total)));
+        })) : h("p", { class: "panel-empty", style: "margin:10px 0 0" },
+          "No orders from this customer yet.")));
+    panelEl.appendChild(h("div", { class: "panel-card" },
+      h("h4", {}, "Contact Details"),
+      kv("Name", convo.contact.name),
+      kv("Phone", convo.contact.phone || "—"),
+      kv("Address", convo.contact.address || "—"),
+      kv("Channel", (CHAN_LABEL[convo.channel.type] || convo.channel.type) +
+        (convo.channel.name ? " · " + convo.channel.name : "")),
+      kv("Status", convo.status + (convo.needs_human ? " · needs a person" : "")),
+      kv("Agent", teamName(convo.assigned_user_id) || "Not assigned"),
+      kv("Last message", relTime(convo.last_message_at))));
+    panelEl.appendChild(tagsCard(convo));
+    panelEl.appendChild(notesCard(convo, panel));
+    panelEl.appendChild(summaryCard(convo));
+    panelEl.appendChild(h("div", { class: "panel-card" },
+      h("h4", {}, "Activity List"),
+      panel.activity.length ? panel.activity.map(function (a) {
+        return h("div", { class: "activity-item" },
+          h("span", { class: "activity-dot" }, "✓"),
+          h("div", {},
+            h("div", { class: "a-label" }, a.label),
+            a.detail ? h("div", { class: "a-detail" }, a.detail) : null,
+            h("div", { class: "a-when" }, when(a.at))));
+      }) : h("div", { class: "panel-empty" }, "No activity yet.")));
+  }
+  function kv(k, v) {
+    return h("div", { class: "kv" }, h("span", { class: "k" }, k),
+      h("span", { class: "v" }, v));
+  }
+  function saveLabels(convo, labels) {
+    api("POST", "/conversations/" + convo.id + "/labels", { labels: labels })
+      .then(function (r) { convo.labels = r.labels; renderPanel(convo, inbox.panel);
+        loadConvos(); }).catch(fail);
+  }
+  function tagsCard(convo) {
+    var labels = (convo.labels || []).filter(function (l) { return l !== "archived"; });
+    var input = h("input", { placeholder: "Add tag… e.g. Priority", maxlength: 40 });
+    function add() {
+      var v = input.value.trim(); if (!v) return;
+      var all = (convo.labels || []).slice();
+      if (all.indexOf(v) < 0) all.push(v);
+      saveLabels(convo, all);
+    }
+    return h("div", { class: "panel-card" },
+      h("h4", {}, "Tags"),
+      h("div", { class: "tag-edit" },
+        labels.length ? labels.map(function (l, i) {
+          return labelChip(l, i, function () {
+            saveLabels(convo, (convo.labels || []).filter(function (x) { return x !== l; }));
+          });
+        }) : h("span", { class: "panel-empty" }, "No tags yet.")),
+      h("div", { class: "tag-add" }, input,
+        h("button", { class: "dark-btn", onclick: add }, "Add")));
+  }
+  function notesCard(convo, panel) {
+    var area = h("textarea", { placeholder: "Note for the team (customer never sees this)…",
+      maxlength: 2000 });
+    return h("div", { class: "panel-card" },
+      h("h4", {}, "Notes for the customer",
+        panel.notes.length ? h("span", { class: "tab-count" }, String(panel.notes.length)) : null),
+      panel.notes.length ? panel.notes.map(function (n) {
+        return h("div", { class: "note-item" }, n.text,
+          h("div", { class: "when" }, when(n.created_at)));
+      }) : h("p", { class: "panel-empty" }, "No notes yet."),
+      h("div", { class: "note-add" }, area),
+      h("button", { class: "dark-btn", style: "margin-top:8px", onclick: function () {
+        var text = area.value.trim(); if (!text) return;
+        api("POST", "/conversations/" + convo.id + "/notes", { text: text })
+          .then(function () { toast("Note saved"); openThread(convo.id); }).catch(fail);
+      } }, "Save note"));
+  }
+  function summaryCard(convo) {
+    var body = h("div", { class: "summary-text" },
+      "Tap Summarise and Jobab AI will read this chat and tell you what the customer wants.");
+    var btn = h("button", { class: "dark-btn", onclick: function () {
+      btn.disabled = true; body.textContent = "Reading the chat…";
+      api("POST", "/conversations/" + convo.id + "/summary")
+        .then(function (r) { body.textContent = r.summary; })
+        .catch(function (e) { body.textContent = "Could not summarise."; fail(e); })
+        .then(function () { btn.disabled = false; });
+    } }, "Summarise");
+    return h("div", { class: "panel-card" },
+      h("h4", {}, "Conversation Summary", h("span", { class: "spacer" }), btn), body);
+  }
+  function createOrder(convo) {
+    api("GET", "/products?status=active&per_page=100").then(function (r) {
+      if (!r.items.length) { toast("Add products first, then create an order.", true); return; }
+      var sel = h("select", {}, r.items.map(function (p) {
+        return h("option", { value: p.id }, p.name + " — " + money(p.price)); }));
+      var qty = h("input", { type: "number", value: 1, min: 1, max: 1000 });
+      var phone = h("input", { value: convo.contact.phone || "" });
+      var address = h("input", { value: convo.contact.address || "" });
+      modal("Create order for " + convo.contact.name, h("div", { class: "body" },
+        field("Product", sel), field("Quantity", qty),
+        field("Phone", phone), field("Address", address)),
+        function (close) {
+          api("POST", "/orders", {
+            items: [{ product_id: sel.value, quantity: Number(qty.value) || 1 }],
+            customer_name: convo.contact.name, phone: phone.value,
+            address: address.value,
+          }).then(function (o) {
+            close(); toast("Order " + o.number + " created"); openThread(convo.id);
+          }).catch(fail);
+        });
+    }).catch(fail);
+  }
   inbox.onEvent = function (name, data) {
     if (name === "message") {
-      if (data.conversation_id === inbox.activeId && inbox.activeLog) {
-        inbox.activeLog.appendChild(bubble(data.message));
+      if (data.conversation_id === inbox.activeId && inbox.activeLog &&
+          data.message.direction !== "internal") {
+        appendBubble(inbox.activeLog, data.message);
         inbox.activeLog.scrollTop = inbox.activeLog.scrollHeight;
       }
       loadConvos();
-    } else if (name === "handoff" || name === "conversation_update") { loadConvos(); }
+    } else if (name === "handoff" || name === "conversation_update" ||
+               name === "order" || name === "complaint") { loadConvos(); }
   };
   loadConvos();
 };

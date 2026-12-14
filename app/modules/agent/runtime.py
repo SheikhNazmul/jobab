@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.utils import utcnow
-from app.modules.agent import guard, llm
+from app.modules.agent import guard, llm, media
 from app.modules.agent.prompt import MAX_HISTORY_MESSAGES, build_system_prompt, handoff_message
 from app.modules.agent.tools import AgentOutcome, ToolContext, run_tool, tool_schemas
 from app.modules.channels.models import Channel
@@ -62,10 +62,10 @@ async def generate_reply(
     if not settings.llm_configured:
         return ReplyResult(skipped="not_configured")
     latest = await session.scalar(
-        select(Message.text).where(Message.conversation_id == conversation.id,
-                                   Message.direction == Direction.IN)
+        select(Message).where(Message.conversation_id == conversation.id,
+                              Message.direction == Direction.IN)
         .order_by(Message.seq.desc()).limit(1))
-    hit = guard.classify(latest or "")
+    hit = guard.classify(latest.text if latest else "")
     if hit is not None:
         reply = await inbox.add_message(
             session, conversation, direction=Direction.OUT, sender=Sender.AI,
@@ -73,6 +73,27 @@ async def generate_reply(
         await _handoff(session, conversation, hit.reason)
         return ReplyResult(reply=reply, outcome=AgentOutcome(
             handoff=True, handoff_reason=hit.reason), skipped=f"guard:{hit.category}")
+
+    # Voice note / photo on the latest message: download and hand to the
+    # model as multimodal parts. Same guard and 1-credit rule as text; the
+    # model is told to hand off if the voice itself asks for a human etc.
+    prepared = media.PreparedMedia()
+    if latest is not None and settings.LLM_MULTIMODAL and latest.attachments:
+        prepared = await media.prepare(latest.attachments)
+        if prepared.kinds or prepared.failed_kinds:
+            latest.attachments = prepared.attachments
+            latest.meta = {**(latest.meta or {}),
+                           "media_kinds": prepared.kinds,
+                           "media_failed": prepared.failed_kinds}
+            await session.flush()
+        if prepared.failed_kinds and not prepared.parts and not latest.text.strip():
+            # Nothing readable arrived; ask for a resend, no credit spent.
+            reply = await inbox.add_message(
+                session, conversation, direction=Direction.OUT, sender=Sender.AI,
+                text=media.RESEND_TEXT[prepared.failed_kinds[0]],
+                meta={"media_failed": prepared.failed_kinds})
+            return ReplyResult(reply=reply, skipped="media_unreadable")
+
     if await _hit_reply_cap(session, conversation, settings_model.ai.max_replies_per_hour):
         log.info("Reply cap hit on conversation %s", conversation.id)
         return ReplyResult(skipped="rate_capped")
@@ -88,7 +109,12 @@ async def generate_reply(
             skipped="no_credits",
         )
 
-    history = await _history(session, conversation)
+    history = await _history(
+        session, conversation,
+        media_seq=latest.seq if latest is not None else None,
+        media_parts=prepared.parts,
+        media_note=media.media_instruction(prepared.kinds),
+    )
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": build_system_prompt(shop, settings_model)},
         *history,
@@ -100,28 +126,27 @@ async def generate_reply(
     )
     schemas = tool_schemas(settings_model)
 
-    prompt_tokens = completion_tokens = 0
-    final_text = ""
-    try:
+    async def _run_loop(msgs: list[dict[str, Any]]) -> tuple[str, int, int]:
+        prompt_tokens = completion_tokens = 0
+        loop_schemas = schemas
         for _round in range(MAX_TOOL_ROUNDS):
-            answer = await llm.chat(messages, tools=schemas)
+            answer = await llm.chat(msgs, tools=loop_schemas)
             usage = answer.get("usage") or {}
             prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
             completion_tokens += int(usage.get("completion_tokens", 0) or 0)
             message = answer["message"]
             tool_calls = message.get("tool_calls") or []
             if not tool_calls:
-                final_text = (message.get("content") or "").strip()
-                break
+                return (message.get("content") or "").strip(), prompt_tokens, completion_tokens
             # Keep the assistant's tool-call turn, then answer each call.
-            messages.append({
+            msgs.append({
                 "role": "assistant",
                 "content": message.get("content") or "",
                 "tool_calls": tool_calls,
             })
             for call in tool_calls:
                 result = await _run_one(ctx, call)
-                messages.append({
+                msgs.append({
                     "role": "tool",
                     "tool_call_id": call.get("id", ""),
                     "content": json.dumps(result, default=str),
@@ -129,16 +154,40 @@ async def generate_reply(
             if outcome.handoff:
                 # A tool asked for a person. Do one more round so the model can
                 # say goodbye, then stop offering tools.
-                schemas = []
-        else:
-            final_text = ""
+                loop_schemas = []
+        return "", prompt_tokens, completion_tokens
+
+    try:
+        final_text, prompt_tokens, completion_tokens = await _run_loop(messages)
     except llm.LLMError as exc:
-        log.warning("AI reply failed on conversation %s: %s", conversation.id, exc)
-        await _handoff(session, conversation, "AI could not reply")
-        return ReplyResult(
-            outcome=AgentOutcome(handoff=True, handoff_reason="AI could not reply"),
-            skipped="llm_error",
-        )
+        if not prepared.parts:
+            log.warning("AI reply failed on conversation %s: %s", conversation.id, exc)
+            await _handoff(session, conversation, "AI could not reply")
+            return ReplyResult(
+                outcome=AgentOutcome(handoff=True, handoff_reason="AI could not reply"),
+                skipped="llm_error",
+            )
+        # Provider rejected the media parts (text-only model?): retry once
+        # text-only so the customer still gets an answer, not silence.
+        log.warning("Media reply failed on conversation %s, retrying text-only: %s",
+                    conversation.id, exc)
+        text_history = await _history(session, conversation)
+        text_messages: list[dict[str, Any]] = [
+            {"role": "system", "content": build_system_prompt(shop, settings_model)},
+            *text_history,
+            {"role": "user", "content":
+             "(The customer sent a voice note/photo that could not be opened. "
+             "Politely ask them to type their message or send a clearer "
+             "photo, in Bangla and English.)"},
+        ]
+        try:
+            final_text, prompt_tokens, completion_tokens = await _run_loop(text_messages)
+        except llm.LLMError:
+            await _handoff(session, conversation, "AI could not reply")
+            return ReplyResult(
+                outcome=AgentOutcome(handoff=True, handoff_reason="AI could not reply"),
+                skipped="llm_error",
+            )
 
     if not final_text:
         final_text = handoff_message(settings_model)
@@ -148,7 +197,8 @@ async def generate_reply(
     reply = await inbox.add_message(
         session, conversation,
         direction=Direction.OUT, sender=Sender.AI, text=final_text,
-        meta={"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens},
+        meta={"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
+              **({"media_kinds": prepared.kinds} if prepared.kinds else {})},
     )
 
     if outcome.handoff:
@@ -169,7 +219,14 @@ async def _run_one(ctx: ToolContext, call: dict[str, Any]) -> dict[str, Any]:
     return await run_tool(ctx, name, args)
 
 
-async def _history(session: AsyncSession, conversation: Conversation) -> list[dict[str, Any]]:
+async def _history(
+    session: AsyncSession,
+    conversation: Conversation,
+    *,
+    media_seq: int | None = None,
+    media_parts: list[dict[str, Any]] | None = None,
+    media_note: str = "",
+) -> list[dict[str, Any]]:
     rows = await session.scalars(
         select(Message)
         .where(Message.conversation_id == conversation.id,
@@ -183,6 +240,16 @@ async def _history(session: AsyncSession, conversation: Conversation) -> list[di
         if not text and message.attachments:
             kinds = ", ".join(a.get("kind", "file") for a in message.attachments)
             text = f"[customer sent: {kinds}]"
+        if media_parts and message.seq == media_seq:
+            # Only the latest message carries real media; older attachments
+            # stay as the placeholder above so we never re-download them.
+            parts: list[dict[str, Any]] = []
+            note = "\n".join(p for p in (message.text.strip(), media_note) if p)
+            if note:
+                parts.append({"type": "text", "text": note})
+            parts.extend(media_parts)
+            history.append({"role": "user", "content": parts})
+            continue
         if not text:
             continue
         role = "user" if message.direction == Direction.IN else "assistant"

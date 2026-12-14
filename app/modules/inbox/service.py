@@ -219,7 +219,7 @@ def notify_conversation(convo_id: uuid.UUID, name: str, data: dict[str, Any]) ->
 
 # ---- smart inbox tabs (LazyChat-style) -------------------------------------
 INBOX_FILTERS = ("all", "open", "closed", "needs_human", "unread",
-                 "unreplied", "orders", "tickets")
+                 "unreplied", "orders", "tickets", "resolved", "archived")
 
 
 def _last_seq(direction: Direction):
@@ -254,6 +254,21 @@ def filter_condition(name: str):
             or_(Order.conversation_id == Conversation.id,
                 Order.contact_id == Conversation.contact_id),
         ).correlate(Conversation).exists()
+    if name == "resolved":
+        # Handled and closed, or a complaint that has been resolved.
+        resolved_complaint = select(Complaint.id).where(
+            Complaint.shop_id == Conversation.shop_id,
+            Complaint.status == ComplaintStatus.RESOLVED,
+            or_(Complaint.conversation_id == Conversation.id,
+                Complaint.contact_id == Conversation.contact_id),
+        ).correlate(Conversation).exists()
+        return or_(
+            (Conversation.status == ConversationStatus.CLOSED)
+            & ~Conversation.labels.contains(["archived"]),
+            resolved_complaint,
+        )
+    if name == "archived":
+        return Conversation.labels.contains(["archived"])
     if name == "tickets":
         open_complaint = select(Complaint.id).where(
             Complaint.shop_id == Conversation.shop_id,
@@ -280,3 +295,24 @@ def counts_statement(shop_id: uuid.UUID):
             q = q.where(cond)
         cols.append(q.scalar_subquery().label(name))
     return select(*cols)
+
+
+def clean_labels(raw: list[str]) -> list[str]:
+    """Normalise dashboard tags: trimmed, deduped, bounded."""
+    out: list[str] = []
+    for item in raw or []:
+        label = " ".join(str(item).split())[:40]
+        if label and label.lower() not in {x.lower() for x in out}:
+            out.append(label)
+        if len(out) >= 12:
+            break
+    return out
+
+
+def fallback_summary(messages: list[Message]) -> str:
+    """Extractive summary when no LLM is available: last customer asks."""
+    asks = [m.text.strip() for m in messages
+            if m.direction == Direction.IN and m.text.strip()][-3:]
+    if not asks:
+        return "No customer messages yet."
+    return "Customer said: " + " · ".join(a[:160] for a in asks)

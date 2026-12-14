@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.errors import NotFound
 from app.core.events import sse_stream
@@ -44,6 +44,14 @@ class AssignIn(BaseModel):
     user_id: uuid.UUID | None = None
 
 
+class LabelsIn(BaseModel):
+    labels: list[str] = Field(default_factory=list, max_length=12)
+
+
+class NoteIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
 async def _load(session: SessionDep, auth: AuthContext, convo_id: uuid.UUID):
     row = (
         await session.execute(
@@ -63,7 +71,8 @@ async def list_conversations(
     auth: AuthDep,
     session: SessionDep,
     filter: Literal["all", "open", "closed", "needs_human", "unread",
-                    "unreplied", "orders", "tickets"] = "all",
+                    "unreplied", "orders", "tickets", "resolved", "archived"] = "all",
+    channel: Literal["", "messenger", "instagram", "whatsapp", "webchat"] = "",
     q: str = Query(default="", max_length=120),
     limit: int = Query(default=40, ge=1, le=100),
 ):
@@ -76,6 +85,10 @@ async def list_conversations(
     cond = inbox.filter_condition(filter)
     if cond is not None:
         stmt = stmt.where(cond)
+    if channel:
+        from app.modules.channels.models import ChannelType
+
+        stmt = stmt.where(channels.Channel.type == ChannelType(channel))
     if q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(Contact.name.ilike(like) | Contact.phone.ilike(like)
@@ -196,6 +209,108 @@ async def mark_read(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep):
     await inbox.mark_read(session, auth.shop.id, convo_id)
     return {"ok": True}
 
+
+
+@router.post("/conversations/{convo_id}/labels")
+async def set_labels(convo_id: uuid.UUID, body: LabelsIn, auth: AuthDep, session: SessionDep):
+    convo, _, _ = await _load(session, auth, convo_id)
+    convo.labels = inbox.clean_labels(body.labels)
+    return {"ok": True, "labels": convo.labels}
+
+
+@router.post("/conversations/{convo_id}/archive")
+async def archive(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep,
+                  archived: Annotated[bool, Query()] = True):
+    convo, _, _ = await _load(session, auth, convo_id)
+    labels = [x for x in (convo.labels or []) if x.lower() != "archived"]
+    if archived:
+        labels.append("archived")
+        convo.status = ConversationStatus.CLOSED
+    else:
+        convo.status = ConversationStatus.OPEN
+    convo.labels = labels
+    return {"ok": True, "archived": archived, "labels": convo.labels}
+
+
+@router.get("/conversations/{convo_id}/panel")
+async def panel(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep):
+    """Right-hand panel: this customer's orders, tickets, notes, activity."""
+    from app.modules.crm.models import Complaint
+    from app.modules.orders.models import Order
+    from app.modules.orders.service import order_dict
+
+    convo, contact, _channel = await _load(session, auth, convo_id)
+    mine = lambda model: or_(model.conversation_id == convo.id,  # noqa: E731
+                             model.contact_id == contact.id)
+    orders = list(await session.scalars(
+        select(Order).where(Order.shop_id == auth.shop.id, mine(Order))
+        .order_by(Order.created_at.desc()).limit(10)))
+    complaints = list(await session.scalars(
+        select(Complaint).where(Complaint.shop_id == auth.shop.id, mine(Complaint))
+        .order_by(Complaint.created_at.desc()).limit(10)))
+    notes = list(await session.scalars(
+        select(Message).where(Message.conversation_id == convo.id,
+                              Message.direction == Direction.INTERNAL)
+        .order_by(Message.seq.desc()).limit(30)))
+    activity = []
+    for o in orders:
+        activity.append({"label": f"Order {o.number}", "detail": o.status.value,
+                         "at": o.created_at})
+    for c in complaints:
+        activity.append({"label": "Ticket", "detail": c.summary[:120], "at": c.created_at})
+    for n in notes:
+        activity.append({"label": "Note added", "detail": n.text[:120], "at": n.created_at})
+    if convo.needs_human:
+        activity.append({"label": "Needs a person",
+                         "detail": convo.needs_human_reason, "at": convo.last_message_at})
+    activity.sort(key=lambda a: a["at"], reverse=True)
+    return {
+        "orders": [order_dict(o) for o in orders],
+        "complaints": [{"id": str(c.id), "summary": c.summary,
+                        "status": c.status.value, "created_at": c.created_at}
+                       for c in complaints],
+        "notes": [inbox.message_dict(n) for n in notes],
+        "activity": activity[:20],
+    }
+
+
+@router.post("/conversations/{convo_id}/notes")
+async def add_note(convo_id: uuid.UUID, body: NoteIn, auth: AuthDep, session: SessionDep):
+    convo, _, _ = await _load(session, auth, convo_id)
+    note = await inbox.add_message(
+        session, convo, direction=Direction.INTERNAL, sender=Sender.AGENT,
+        user_id=auth.user.id, text=clean_text(body.text, 2000), kind="note",
+        status="internal",
+    )
+    return {"ok": True, "note": inbox.message_dict(note)}
+
+
+@router.post("/conversations/{convo_id}/summary")
+async def summary(convo_id: uuid.UUID, auth: AuthDep, session: SessionDep):
+    """Short AI summary of the chat; extractive fallback if LLM is down."""
+    convo, contact, _channel = await _load(session, auth, convo_id)
+    rows = list(await session.scalars(
+        select(Message).where(Message.conversation_id == convo.id,
+                              Message.direction != Direction.INTERNAL)
+        .order_by(Message.seq.desc()).limit(30)))
+    messages = list(reversed(rows))
+    text = ""
+    try:
+        from app.modules.agent import llm
+
+        transcript = "\n".join(
+            f"{'Customer' if m.direction == Direction.IN else 'Shop'}: {m.text[:400]}"
+            for m in messages if m.text.strip())
+        result = await llm.chat([
+            {"role": "system", "content": "Summarise this customer chat for the shop "
+             "owner in 2-3 short sentences, in the customer's language. Mention what "
+             "they want, order/payment status, and the next step. No invented facts."},
+            {"role": "user", "content": transcript or "(no messages)"},
+        ])
+        text = (result["message"].get("content") or "").strip()
+    except Exception:  # noqa: BLE001 - summary must never break the inbox
+        text = ""
+    return {"summary": text or inbox.fallback_summary(messages), "ai": bool(text)}
 
 @router.get("/stream")
 async def dashboard_stream(auth: Annotated[AuthContext, Depends(auth_for_stream)]):

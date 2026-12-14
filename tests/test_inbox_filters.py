@@ -60,3 +60,27 @@ def test_counts_statement_covers_every_tab():
 def test_unknown_filter_rejected():
     with pytest.raises(ValueError):
         inbox.filter_condition("bogus")
+
+
+def test_resolved_and_archived_tabs():
+    q = base("resolved")
+    assert "'closed'" in q and "'resolved'" in q and "archived" in q
+    q = base("archived")
+    assert "labels @>" in q and "archived" in q
+
+
+def test_clean_labels_dedupes_and_bounds():
+    assert inbox.clean_labels([" Priority ", "priority", "", "Top Client"]) == [
+        "Priority", "Top Client"]
+    assert len(inbox.clean_labels([str(i) for i in range(30)])) == 12
+
+
+def test_fallback_summary_uses_customer_messages():
+    from app.modules.inbox.models import Direction, Message
+
+    msgs = [Message(direction=Direction.IN, text="Dam koto?"),
+            Message(direction=Direction.OUT, text="500 taka"),
+            Message(direction=Direction.IN, text="Order korbo")]
+    out = inbox.fallback_summary(msgs)
+    assert "Dam koto?" in out and "Order korbo" in out and "500" not in out
+    assert inbox.fallback_summary([]) == "No customer messages yet."

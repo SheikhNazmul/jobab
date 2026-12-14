@@ -71,6 +71,14 @@ class Settings(BaseSettings):
     STT_BASE_URL: str = ""  # optional: voice notes; defaults to LLM_BASE_URL
     STT_API_KEY: SecretStr = SecretStr("")
     STT_MODEL: str = ""
+    # Customer voice notes / photos are downloaded from Meta's CDN and sent
+    # to the model as multimodal parts on the same endpoint. Turn off only
+    # if the configured model cannot accept audio/image input.
+    LLM_MULTIMODAL: bool = True
+    MEDIA_MAX_IMAGE_BYTES: int = 8 * 1024 * 1024
+    MEDIA_MAX_AUDIO_BYTES: int = 12 * 1024 * 1024
+    MEDIA_MAX_ATTACHMENTS: int = 3  # per message
+    MEDIA_DOWNLOAD_TIMEOUT_SECONDS: float = 20.0
 
     # --- Meta (Messenger, Instagram, WhatsApp) -----------------------------------
     # Public app id for the "Connect Facebook Page" login flow; the secret

@@ -33,6 +33,8 @@ asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
 
 [tool.ruff]
+# Alembic migration files are generated; linting them only creates noise.
+exclude = ["alembic/versions"]
 line-length = 100
 target-version = "py312"
 

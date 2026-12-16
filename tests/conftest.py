@@ -12,12 +12,13 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 from asgi_lifespan import LifespanManager
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from app.core.http import set_transport
 from app.db.base import Base
-from app.db.session import engine
+from app.db.session import SessionLocal, engine
 from app.main import app
+from app.modules.users.models import ApprovalStatus, User
 
 
 @pytest.fixture(autouse=True)
@@ -134,4 +135,10 @@ async def signup(client: httpx.AsyncClient, email: str = "owner@test.shop") -> d
         "shop_name": "Test Shop",
     })
     assert res.status_code == 201, res.text
+    # Self-signups wait for platform-owner approval; tests act as an
+    # already-approved shop, so approve the account directly.
+    async with SessionLocal() as session:
+        user = await session.scalar(select(User).where(User.email == email))
+        user.approval_status = ApprovalStatus.APPROVED
+        await session.commit()
     return res.json()

@@ -30,9 +30,12 @@ settings = get_settings()
 
 # Messenger + Page comments + the Page's linked Instagram account (DMs and
 # comments). Advanced access for other businesses needs Meta App Review.
+# pages_manage_engagement (replying to comments) is only valid together with
+# its prerequisite pages_read_user_content — without it Facebook rejects the
+# whole dialog with "Invalid Scopes: pages_manage_engagement".
 SCOPES = (
     "pages_messaging,pages_manage_metadata,pages_show_list,"
-    "pages_read_engagement,pages_manage_engagement,"
+    "pages_read_engagement,pages_read_user_content,pages_manage_engagement,"
     "instagram_basic,instagram_manage_messages,instagram_manage_comments"
 )
 STATE_TTL_SECONDS = 10 * 60

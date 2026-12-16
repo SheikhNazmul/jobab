@@ -67,7 +67,7 @@ def test_start_url_has_scopes_and_exact_redirect() -> None:
     assert query["client_id"] == ["1234567890"]
     assert query["scope"] == [
         "pages_messaging,pages_manage_metadata,pages_show_list,"
-        "pages_read_engagement,pages_manage_engagement,"
+        "pages_read_engagement,pages_read_user_content,pages_manage_engagement,"
         "instagram_basic,instagram_manage_messages,instagram_manage_comments"
     ]
     assert query["redirect_uri"] == [fb.redirect_uri()]

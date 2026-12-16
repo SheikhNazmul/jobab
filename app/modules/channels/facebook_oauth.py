@@ -28,15 +28,18 @@ from app.core.security import decrypt_secret, encrypt_secret
 log = logging.getLogger("app.channels.facebook_oauth")
 settings = get_settings()
 
-# Messenger + Page comments + the Page's linked Instagram account (DMs and
-# comments). Advanced access for other businesses needs Meta App Review.
-# pages_manage_engagement (replying to comments) is only valid together with
-# its prerequisite pages_read_user_content — without it Facebook rejects the
-# whole dialog with "Invalid Scopes: pages_manage_engagement".
+# Messenger + the Page's linked Instagram account (DMs). Advanced access
+# for other businesses needs Meta App Review.
+# Comment permissions (pages_read_user_content, pages_manage_engagement,
+# instagram_manage_comments) are deliberately NOT requested here: they are
+# not added to the Meta app's use cases, so Facebook rejects the whole
+# dialog with "Invalid Scopes: ..." before Page selection. Comment
+# auto-reply code stays in place; add those permissions to the Meta app
+# first, then re-add them here.
 SCOPES = (
     "pages_messaging,pages_manage_metadata,pages_show_list,"
-    "pages_read_engagement,pages_read_user_content,pages_manage_engagement,"
-    "instagram_basic,instagram_manage_messages,instagram_manage_comments"
+    "pages_read_engagement,"
+    "instagram_basic,instagram_manage_messages"
 )
 STATE_TTL_SECONDS = 10 * 60
 PENDING_TTL_SECONDS = 10 * 60

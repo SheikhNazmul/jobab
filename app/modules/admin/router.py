@@ -10,10 +10,12 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 
-from app.core.errors import NotFound
+from app.core.errors import Conflict, NotFound
 from app.core.utils import client_ip, utcnow
 from app.db.session import SessionDep
 from app.modules.automation.models import UsageEvent
+from app.modules.channels import service as channel_service
+from app.modules.channels.models import Channel
 from app.modules.orders.models import Order
 from app.modules.shops.models import Membership, Role, Shop
 from app.modules.shops.service import audit
@@ -184,3 +186,74 @@ async def approve_user(user_id: uuid.UUID, request: Request,
 async def reject_user(user_id: uuid.UUID, request: Request,
                       auth: AdminDep, session: SessionDep):
     return await _decide(session, user_id, ApprovalStatus.REJECTED, auth, request)
+
+
+# ---- channel move / disconnect (platform owner only) ---------------------
+
+
+
+class MoveChannelIn(BaseModel):
+    target_shop_id: uuid.UUID
+
+
+def _channel_row(ch: Channel) -> dict:
+    return {
+        "id": str(ch.id), "type": ch.type.value, "name": ch.name,
+        "external_id": ch.external_id, "is_active": ch.is_active,
+        "shop_id": str(ch.shop_id),
+    }
+
+
+@router.get("/shops/{shop_id}/channels")
+async def list_shop_channels(shop_id: uuid.UUID, auth: AdminDep, session: SessionDep):
+    await _shop(session, shop_id)
+    rows = await channel_service.list_channels(session, shop_id)
+    return {"channels": [_channel_row(ch) for ch in rows]}
+
+
+async def _channel(session: SessionDep, channel_id: uuid.UUID) -> Channel:
+    ch = await session.get(Channel, channel_id)
+    if ch is None:
+        raise NotFound("Channel not found.")
+    return ch
+
+
+@router.post("/channels/{channel_id}/move")
+async def move_channel(
+    channel_id: uuid.UUID, body: MoveChannelIn, request: Request,
+    auth: AdminDep, session: SessionDep,
+):
+    """Move a Page (+ linked Instagram) to another shop. AdminDep only."""
+    ch = await _channel(session, channel_id)
+    target = await _shop(session, body.target_shop_id)
+    if ch.shop_id == target.id:
+        raise Conflict("That channel is already in this shop.")
+    source_shop_id = ch.shop_id
+    group = await channel_service.move_channel_group(session, ch, target.id)
+    await audit(
+        session, "admin.channel_moved", shop_id=target.id,
+        user_id=auth.user.id, target=ch.name or ch.external_id,
+        detail={
+            "from_shop_id": str(source_shop_id), "to_shop_id": str(target.id),
+            "channels": [{"type": c.type.value, "external_id": c.external_id}
+                         for c in group],
+        },
+        ip=client_ip(request),
+    )
+    return {"ok": True, "moved": [_channel_row(c) for c in group]}
+
+
+@router.post("/channels/{channel_id}/disconnect")
+async def disconnect_channel(
+    channel_id: uuid.UUID, request: Request, auth: AdminDep, session: SessionDep,
+):
+    """Disconnect a Page (+ linked Instagram); history is kept. AdminDep only."""
+    ch = await _channel(session, channel_id)
+    group = await channel_service.disconnect_channel_group(session, ch)
+    await audit(
+        session, "admin.channel_disconnected", shop_id=ch.shop_id,
+        user_id=auth.user.id, target=ch.name or ch.external_id,
+        detail={"channels": [{"type": c.type.value} for c in group]},
+        ip=client_ip(request),
+    )
+    return {"ok": True, "disconnected": [_channel_row(c) for c in group]}

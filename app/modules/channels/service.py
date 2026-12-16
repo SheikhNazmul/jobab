@@ -141,3 +141,82 @@ def channel_public(channel: Channel) -> dict[str, Any]:
         "config": {k: v for k, v in channel.config.items() if "secret" not in k},
         "created_at": channel.created_at,
     }
+
+
+async def linked_channels(session: AsyncSession, channel: Channel) -> list[Channel]:
+    """The Facebook Page + its linked Instagram move together.
+
+    Instagram channels store their Page id in config["page_id"] at connect
+    time; the Messenger channel's external_id is that Page id.
+    """
+    group = [channel]
+    if channel.type == ChannelType.MESSENGER:
+        rows = await session.scalars(
+            select(Channel).where(
+                Channel.shop_id == channel.shop_id,
+                Channel.type == ChannelType.INSTAGRAM,
+            )
+        )
+        group += [c for c in rows if str(c.config.get("page_id", "")) == channel.external_id]
+    elif channel.type == ChannelType.INSTAGRAM:
+        page_id = str(channel.config.get("page_id", ""))
+        if page_id:
+            page = await session.scalar(
+                select(Channel).where(
+                    Channel.shop_id == channel.shop_id,
+                    Channel.type == ChannelType.MESSENGER,
+                    Channel.external_id == page_id,
+                )
+            )
+            if page is not None:
+                group.append(page)
+    return group
+
+
+async def move_channel_group(
+    session: AsyncSession, channel: Channel, target_shop_id: uuid.UUID
+) -> list[Channel]:
+    """Move a channel (Page + linked Instagram) to another shop.
+
+    Tokens/config are preserved. Conversations and contacts follow the
+    channel so the chats appear in the new shop's inbox; orders stay with
+    the original shop (order numbers are unique per shop) and nothing is
+    deleted.
+    """
+    from sqlalchemy import update
+
+    from app.modules.inbox.models import Contact, Conversation
+
+    group = await linked_channels(session, channel)
+    for ch in group:
+        ch.shop_id = target_shop_id
+        await session.execute(
+            update(Conversation)
+            .where(Conversation.channel_id == ch.id)
+            .values(shop_id=target_shop_id)
+        )
+        await session.execute(
+            update(Contact)
+            .where(Contact.channel_id == ch.id)
+            .values(shop_id=target_shop_id)
+        )
+    await session.flush()
+    return group
+
+
+async def disconnect_channel_group(
+    session: AsyncSession, channel: Channel
+) -> list[Channel]:
+    """Disconnect a channel group without deleting history.
+
+    The row stays (conversations keep their channel), but the token is
+    cleared and external_id is parked so the Page can be claimed again.
+    """
+    group = await linked_channels(session, channel)
+    for ch in group:
+        ch.is_active = False
+        ch.token_encrypted = ""
+        if not ch.external_id.startswith("disconnected:"):
+            ch.external_id = f"disconnected:{ch.id}"
+    await session.flush()
+    return group

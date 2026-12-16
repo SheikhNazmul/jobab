@@ -1511,6 +1511,9 @@ VIEWS.admin = function (host) {
               .then(function () { toast(s.is_active ? "Shop deactivated" : "Shop activated");
                 go("admin"); }).catch(fail);
           } }, s.is_active ? "Deactivate" : "Activate"),
+          h("button", { class: "btn ghost sm", style: "margin-right:6px", onclick: function () {
+            showShopChannels(s, r.shops);
+          } }, "Channels"),
           h("button", { class: "btn ghost sm", onclick: function () {
           var amt = prompt("Add how many credits?", "1000");
           if (!amt) return;
@@ -1521,6 +1524,37 @@ VIEWS.admin = function (host) {
     t.appendChild(tb); host2.appendChild(t);
   }).catch(fail);
 };
+
+
+function showShopChannels(shop, allShops) {
+  api("GET", "/admin/shops/" + shop.id + "/channels").then(function (r) {
+    var body = h("div");
+    if (!r.channels.length) body.appendChild(h("p", { class: "sub" }, "No channels connected."));
+    r.channels.forEach(function (ch) {
+      var row = h("div", { style: "display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap" },
+        h("span", {}, ch.type + " — " + (ch.name || ch.external_id) + (ch.is_active ? "" : " (inactive)")));
+      var sel = h("select", { class: "input", style: "max-width:220px" });
+      allShops.filter(function (x) { return x.id !== shop.id; }).forEach(function (x) {
+        sel.appendChild(h("option", { value: x.id }, "Move to " + x.name));
+      });
+      if (sel.children.length) row.appendChild(sel),
+        row.appendChild(h("button", { class: "btn sm", onclick: function () {
+          var target = allShops.find(function (x) { return x.id === sel.value; });
+          if (!confirm("Move " + (ch.name || ch.type) + " (with linked Instagram) from " +
+              shop.name + " to " + target.name + "? Chats move with it.")) return;
+          api("POST", "/admin/channels/" + ch.id + "/move", { target_shop_id: sel.value })
+            .then(function () { toast("Channel moved"); go("admin"); }).catch(fail);
+        } }, "Move"));
+      row.appendChild(h("button", { class: "btn ghost sm", onclick: function () {
+        if (!confirm("Disconnect " + (ch.name || ch.type) + "? History stays, Page can reconnect elsewhere.")) return;
+        api("POST", "/admin/channels/" + ch.id + "/disconnect")
+          .then(function () { toast("Disconnected"); go("admin"); }).catch(fail);
+      } }, "Disconnect"));
+      body.appendChild(row);
+    });
+    modal("Channels — " + shop.name, body, null);
+  }).catch(fail);
+}
 
 // ---- shared UI -------------------------------------------------------------
 function modal(title, bodyNode, onSave, extraFoot) {

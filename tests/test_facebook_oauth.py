@@ -128,6 +128,73 @@ async def test_fetch_pages_exchanges_code_and_lists_pages() -> None:
     assert len(seen) == 3
 
 
+async def test_fetch_pages_granular_login_for_business() -> None:
+    """Login for Business: /me/accounts is empty; the picked Page only
+    appears in debug_token granular_scopes and is fetched by ID."""
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert "app-secret" not in str(request.url)
+        assert "user-token" not in str(request.url)
+        assert "page-token" not in str(request.url)
+        if request.url.path.endswith("/oauth/access_token"):
+            body = parse_qs(request.content.decode())
+            if body.get("grant_type") == ["fb_exchange_token"]:
+                return httpx.Response(200, json={"access_token": "long-user-token"})
+            return httpx.Response(200, json={"access_token": "short-user-token"})
+        if request.url.path.endswith("/me/accounts"):
+            return httpx.Response(200, json={"data": []})
+        if request.url.path.endswith("/debug_token"):
+            body = parse_qs(request.content.decode())
+            assert body["input_token"] == ["long-user-token"]
+            assert body["access_token"] == ["1234567890|app-secret"]
+            return httpx.Response(200, json={"data": {"granular_scopes": [
+                {"scope": "pages_show_list", "target_ids": ["111"]},
+                {"scope": "pages_messaging", "target_ids": ["111"]},
+                {"scope": "instagram_basic", "target_ids": ["ig9"]},
+            ]}})
+        if request.url.path.endswith("/111"):
+            assert request.headers["Authorization"] == "Bearer long-user-token"
+            return httpx.Response(200, json={
+                "id": "111", "name": "Quick Rent-A-Car service",
+                "access_token": "page-token-1"})
+        return httpx.Response(404, json={})
+
+    set_transport(httpx.MockTransport(handler))
+    pages = await fb.fetch_pages("the-code")
+    assert pages == [{"id": "111", "name": "Quick Rent-A-Car service",
+                      "token": "page-token-1"}]
+
+
+async def test_fetch_pages_business_portfolio_fallback() -> None:
+    """No granular selection either: Pages come from business portfolios."""
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth/access_token"):
+            body = parse_qs(request.content.decode())
+            if body.get("grant_type") == ["fb_exchange_token"]:
+                return httpx.Response(200, json={"access_token": "long-user-token"})
+            return httpx.Response(200, json={"access_token": "short-user-token"})
+        if request.url.path.endswith("/me/accounts"):
+            return httpx.Response(200, json={"data": []})
+        if request.url.path.endswith("/debug_token"):
+            return httpx.Response(200, json={"data": {"granular_scopes": []}})
+        if request.url.path.endswith("/me/businesses"):
+            return httpx.Response(200, json={"data": [{
+                "id": "biz1",
+                "owned_pages": {"data": [
+                    {"id": "111", "name": "Quick Rent-A-Car service",
+                     "access_token": "page-token-1"}]},
+                "client_pages": {"data": [
+                    {"id": "111", "name": "Quick Rent-A-Car service",
+                     "access_token": "page-token-1"},
+                    {"id": "222", "name": "Client Page",
+                     "access_token": "page-token-2"}]},
+            }]})
+        return httpx.Response(404, json={})
+
+    set_transport(httpx.MockTransport(handler))
+    pages = await fb.fetch_pages("the-code")
+    assert [p["id"] for p in pages] == ["111", "222"]
+
+
 async def test_fetch_pages_exchange_failure_is_friendly() -> None:
     async def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(400, json={"error": {"message": "bad code"}})

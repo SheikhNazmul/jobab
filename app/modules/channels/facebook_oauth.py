@@ -166,32 +166,185 @@ async def _long_lived(user_token: str) -> str:
     return user_token
 
 
-async def fetch_pages(code: str) -> list[dict[str, str]]:
-    """Pages the approving user manages: id, name, Page access token."""
+def _page_rows(items: Any) -> list[dict[str, str]]:
+    pages = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        page_id = str(item.get("id", ""))
+        token = str(item.get("access_token", ""))
+        if page_id and token:
+            pages.append({"id": page_id,
+                          "name": str(item.get("name", "") or page_id),
+                          "token": token})
+    return pages
+
+
+def _error_code(response: httpx.Response) -> str:
     try:
-        user_token = await _long_lived(await _exchange_code(code))
+        return str((response.json().get("error") or {}).get("code", ""))
+    except (ValueError, AttributeError):
+        return ""
+
+
+async def _me_accounts(user_token: str) -> list[dict[str, str]]:
+    response = await http_client().get(
+        _graph("me/accounts"),
+        params={"fields": "id,name,access_token", "limit": 100},
+        headers={"Authorization": f"Bearer {user_token}"},
+        timeout=20,
+    )
+    if response.status_code >= 300:
+        log.warning("Facebook /me/accounts rejected: HTTP %s code %s",
+                    response.status_code, _error_code(response))
+        return []
+    return _page_rows(response.json().get("data"))
+
+
+# Page permissions whose granular target_ids are Page IDs (Instagram scopes
+# carry Instagram account IDs instead, so they are not listed here).
+_PAGE_SCOPES = ("pages_show_list", "pages_messaging", "pages_manage_metadata",
+                "pages_read_engagement")
+
+
+async def _granular_page_ids(user_token: str) -> list[str]:
+    """Page IDs the owner explicitly selected in the Login-for-Business
+    dialog. Granular-scope tokens return an empty /me/accounts, so the
+    selection only shows up in debug_token's granular_scopes. Tokens and
+    the app secret travel in the POST body, never the URL or logs."""
+    app_token = f"{settings.META_APP_ID}|{settings.META_APP_SECRET.get_secret_value()}"
+    try:
+        response = await http_client().post(
+            _graph("debug_token"),
+            data={"input_token": user_token, "access_token": app_token},
+            timeout=20,
+        )
+    except httpx.HTTPError as exc:
+        log.warning("Facebook debug_token network failure: %s", type(exc).__name__)
+        return []
+    if response.status_code >= 300:
+        log.warning("Facebook debug_token rejected: HTTP %s code %s",
+                    response.status_code, _error_code(response))
+        return []
+    data = response.json().get("data") or {}
+    ids: list[str] = []
+    for entry in data.get("granular_scopes") or []:
+        if not isinstance(entry, dict) or entry.get("scope") not in _PAGE_SCOPES:
+            continue
+        for target in entry.get("target_ids") or []:
+            target_id = str(target)
+            if target_id and target_id not in ids:
+                ids.append(target_id)
+    log.info("Facebook granular Page selection: %d Page(s)", len(ids))
+    return ids
+
+
+async def _fetch_page(page_id: str, user_token: str) -> dict[str, str] | None:
+    try:
         response = await http_client().get(
-            _graph("me/accounts"),
-            params={"fields": "id,name,access_token", "limit": 100},
+            _graph(page_id),
+            params={"fields": "id,name,access_token"},
             headers={"Authorization": f"Bearer {user_token}"},
             timeout=20,
         )
     except httpx.HTTPError as exc:
+        log.warning("Facebook Page fetch network failure: %s", type(exc).__name__)
+        return None
+    if response.status_code >= 300:
+        log.warning("Facebook Page fetch rejected: HTTP %s code %s",
+                    response.status_code, _error_code(response))
+        return None
+    rows = _page_rows([response.json()])
+    return rows[0] if rows else None
+
+
+async def _business_pages(user_token: str) -> list[dict[str, str]]:
+    """Pages owned by / shared with the user's business portfolios — the
+    other place Login-for-Business Pages surface when /me/accounts is empty."""
+    try:
+        response = await http_client().get(
+            _graph("me/businesses"),
+            params={
+                "fields": ("owned_pages{id,name,access_token},"
+                           "client_pages{id,name,access_token}"),
+                "limit": 100,
+            },
+            headers={"Authorization": f"Bearer {user_token}"},
+            timeout=20,
+        )
+    except httpx.HTTPError as exc:
+        log.warning("Facebook /me/businesses network failure: %s",
+                    type(exc).__name__)
+        return []
+    if response.status_code >= 300:
+        log.warning("Facebook /me/businesses rejected: HTTP %s code %s",
+                    response.status_code, _error_code(response))
+        return []
+    pages: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for business in response.json().get("data") or []:
+        if not isinstance(business, dict):
+            continue
+        for key in ("owned_pages", "client_pages"):
+            for row in _page_rows((business.get(key) or {}).get("data")):
+                if row["id"] not in seen:
+                    seen.add(row["id"])
+                    pages.append(row)
+    return pages
+
+
+async def fetch_pages(code: str) -> list[dict[str, str]]:
+    """Pages the approving user manages: id, name, Page access token.
+
+    Classic Facebook Login lists them at /me/accounts. Facebook Login for
+    Business instead grants granular scopes for the exact assets picked in
+    the dialog and /me/accounts comes back empty, so fall back to the
+    debug_token selection, then to business-portfolio Pages. The
+    long-lived token is tried first (durable Page tokens); the original
+    short-lived token is retried for discovery in case the exchange
+    dropped the granular selection.
+    """
+    try:
+        short_token = await _exchange_code(code)
+        long_token = await _long_lived(short_token)
+        tokens = [long_token] + ([short_token] if short_token != long_token else [])
+
+        for token in tokens:
+            pages = await _me_accounts(token)
+            if pages:
+                log.info("Facebook Pages via /me/accounts: %d", len(pages))
+                return pages
+
+        page_ids: list[str] = []
+        for token in tokens:
+            page_ids = await _granular_page_ids(token)
+            if page_ids:
+                break
+        if page_ids:
+            pages = []
+            for page_id in page_ids:
+                row = None
+                for token in tokens:
+                    row = await _fetch_page(page_id, token)
+                    if row:
+                        break
+                if row:
+                    pages.append(row)
+            if pages:
+                log.info("Facebook Pages via granular selection: %d", len(pages))
+                return pages
+
+        for token in tokens:
+            pages = await _business_pages(token)
+            if pages:
+                log.info("Facebook Pages via business portfolios: %d", len(pages))
+                return pages
+    except httpx.HTTPError as exc:
         log.warning("Facebook connect network failure: %s", type(exc).__name__)
         raise AppError("Could not reach Facebook. Try again.",
                        code="facebook_unreachable", status_code=502) from exc
-    if response.status_code >= 300:
-        log.warning("Facebook /me/accounts rejected: HTTP %s", response.status_code)
-        raise AppError("Facebook would not list your Pages. Try again.",
-                       code="facebook_pages_failed", status_code=502)
-    pages = []
-    for item in response.json().get("data", []) or []:
-        page_id = str(item.get("id", ""))
-        token = str(item.get("access_token", ""))
-        if page_id and token:
-            pages.append({"id": page_id, "name": str(item.get("name", "") or page_id),
-                          "token": token})
-    return pages
+    log.warning("Facebook connect found no Pages on any discovery route")
+    return []
 
 
 async def fetch_linked_instagram(page_id: str, page_token: str) -> dict[str, str] | None:

@@ -105,10 +105,16 @@ def start_url(shop_id: uuid.UUID, user_id: uuid.UUID) -> str:
     params = {
         "client_id": settings.META_APP_ID,
         "redirect_uri": redirect_uri(),
-        "scope": SCOPES,
         "response_type": "code",
         "state": make_state(shop_id, user_id),
     }
+    if settings.META_LOGIN_CONFIG_ID:
+        # Facebook Login for Business: permissions/assets come from the
+        # saved configuration; a raw scope list is ignored/mis-granted.
+        params["config_id"] = settings.META_LOGIN_CONFIG_ID
+        params["override_default_response_type"] = "true"
+    else:
+        params["scope"] = SCOPES
     version = settings.META_GRAPH_VERSION
     return f"https://www.facebook.com/{version}/dialog/oauth?{urlencode(params)}"
 
@@ -211,12 +217,13 @@ async def _granular_page_ids(user_token: str) -> list[str]:
     """Page IDs the owner explicitly selected in the Login-for-Business
     dialog. Granular-scope tokens return an empty /me/accounts, so the
     selection only shows up in debug_token's granular_scopes. Tokens and
-    the app secret travel in the POST body, never the URL or logs."""
+    the app secret travel only to graph.facebook.com, never logs."""
     app_token = f"{settings.META_APP_ID}|{settings.META_APP_SECRET.get_secret_value()}"
     try:
-        response = await http_client().post(
+        # debug_token is a GET endpoint in the Graph API; POST is rejected.
+        response = await http_client().get(
             _graph("debug_token"),
-            data={"input_token": user_token, "access_token": app_token},
+            params={"input_token": user_token, "access_token": app_token},
             timeout=20,
         )
     except httpx.HTTPError as exc:

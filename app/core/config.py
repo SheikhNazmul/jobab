@@ -100,6 +100,10 @@ class Settings(BaseSettings):
     META_APP_ID: str = ""
     META_APP_SECRET: SecretStr = SecretStr("")
     META_VERIFY_TOKEN: SecretStr = SecretStr("")
+    # Facebook Login for Business configuration ID (app dashboard ->
+    # Facebook Login for Business -> Configurations). When set, the
+    # connect dialog uses it instead of a raw scope list.
+    META_LOGIN_CONFIG_ID: str = ""
     META_GRAPH_VERSION: str = "v26.0"
     META_GRAPH_BASE: str = "https://graph.facebook.com"
     META_IG_GRAPH_BASE: str = "https://graph.instagram.com"

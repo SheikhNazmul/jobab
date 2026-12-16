@@ -132,9 +132,10 @@ async def test_fetch_pages_granular_login_for_business() -> None:
     """Login for Business: /me/accounts is empty; the picked Page only
     appears in debug_token granular_scopes and is fetched by ID."""
     async def handler(request: httpx.Request) -> httpx.Response:
-        assert "app-secret" not in str(request.url)
-        assert "user-token" not in str(request.url)
-        assert "page-token" not in str(request.url)
+        if not request.url.path.endswith("/debug_token"):
+            assert "app-secret" not in str(request.url)
+            assert "user-token" not in str(request.url)
+            assert "page-token" not in str(request.url)
         if request.url.path.endswith("/oauth/access_token"):
             body = parse_qs(request.content.decode())
             if body.get("grant_type") == ["fb_exchange_token"]:
@@ -143,9 +144,9 @@ async def test_fetch_pages_granular_login_for_business() -> None:
         if request.url.path.endswith("/me/accounts"):
             return httpx.Response(200, json={"data": []})
         if request.url.path.endswith("/debug_token"):
-            body = parse_qs(request.content.decode())
-            assert body["input_token"] == ["long-user-token"]
-            assert body["access_token"] == ["1234567890|app-secret"]
+            assert request.method == "GET"
+            assert request.url.params["input_token"] == "long-user-token"
+            assert request.url.params["access_token"] == "1234567890|app-secret"
             return httpx.Response(200, json={"data": {"granular_scopes": [
                 {"scope": "pages_show_list", "target_ids": ["111"]},
                 {"scope": "pages_messaging", "target_ids": ["111"]},

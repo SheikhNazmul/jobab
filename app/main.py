@@ -88,7 +88,12 @@ for router in (
 
 @app.get("/healthz", include_in_schema=False)
 async def healthz() -> dict:
-    return {"ok": True, "app": settings.APP_NAME}
+    # Render injects RENDER_GIT_COMMIT; exposing the short hash lets us
+    # confirm which commit is actually live after a push.
+    import os
+
+    return {"ok": True, "app": settings.APP_NAME,
+            "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:7]}
 
 
 # --- static files and single-page apps --------------------------------------------
